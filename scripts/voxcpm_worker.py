@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """VoxCPM-0.5B 子进程合成 worker（GPU 声音克隆）
 
-由主项目（KrVoiceAI，torch-CPU venv）通过 subprocess 调用，
+由主项目（FreeVideoAI，torch-CPU venv）通过 subprocess 调用，
 必须用 VoxCPM 专属 venv 的 python 执行（含 torch-CUDA + voxcpm 包）：
 
     E:/VoxCPM/.venv/Scripts/python.exe voxcpm_worker.py <task.json>

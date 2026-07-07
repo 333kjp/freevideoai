@@ -907,7 +907,7 @@ class AvatarEngine(BaseModule):
             )
 
         # 底部标识
-        footer = "KrVoiceAI · Mock Mode"
+        footer = "FreeVideoAI · Mock Mode"
         try:
             bbox = draw.textbbox((0, 0), footer, font=font_small)
             tw = bbox[2] - bbox[0]

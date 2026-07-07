@@ -1,9 +1,9 @@
-# KrVoiceAI 默认配置
+# FreeVideoAI 默认配置
 # 所有配置项均可通过环境变量覆盖，环境变量格式：KRVOICEAI_<大写路径>
 # 例如：KRVOICEAI_LLM_API_KEY 覆盖 llm.api_key
 
 project:
-  name: KrVoiceAI
+  name: FreeVideoAI
   version: 0.1.0
   # 工作根目录，所有任务产物存放于此
   work_root: ./workspace_data
@@ -122,7 +122,7 @@ avatar:
     env_python: ../musetalk_env/Scripts/python.exe
     # MuseTalk 仓库根目录（模型在 <repo>/models/ 官方目录结构）
     repo_dir: ../MuseTalk
-    # Worker 脚本（KrVoiceAI 侧，包装官方 scripts.inference）
+    # Worker 脚本（FreeVideoAI 侧，包装官方 scripts.inference）
     worker_script: ./scripts/musetalk_worker.py
     # 模型版本：v15（推荐）/ v1
     version: v15
@@ -368,7 +368,7 @@ effects:
   # 水印
   watermark:
     enabled: false
-    text: "KrVoiceAI"
+    text: "FreeVideoAI"
     position: bottom_right
     opacity: 50
   # 片头

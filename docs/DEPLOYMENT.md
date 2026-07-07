@@ -2,9 +2,9 @@
 > 当前为 Windows 单机本地部署（VoxCPM GPU 声音克隆 + MuseTalk 本地数字人，均带 CPU 降级链），
 > 请以根目录 `README.md`、`上手清单.md` 与 `_upgrade/` 目录下的升级报告为准。正文保留仅供参考。
 
-# KrVoiceAI 部署指南
+# FreeVideoAI 部署指南
 
-本文档介绍 KrVoiceAI 的三种部署模式：本地 Mock 模式、本地 + 云端 GPU 模式、全 Docker 模式。
+本文档介绍 FreeVideoAI 的三种部署模式：本地 Mock 模式、本地 + 云端 GPU 模式、全 Docker 模式。
 
 ## 目录
 
@@ -24,7 +24,7 @@
 ┌─────────────────────────────────────────────────────────┐
 │  本地机器（CPU）                                          │
 │  ┌───────────────────────────────────────────────────┐  │
-│  │  KrVoiceAI App                                    │  │
+│  │  FreeVideoAI App                                    │  │
 │  │  ├── Web UI (8000)  ← 推荐                       │  │
 │  │  ├── Gradio UI (7860) ← 备用                     │  │
 │  │  ├── CLI                                          │  │
@@ -95,7 +95,7 @@ python -m krvoiceai.ui.cli health
 
 ## 模式二：本地 + 云端 GPU 模式（推荐生产）
 
-适用：实际生产。本地运行 KrVoiceAI，云端 GPU 运行 TTS 和数字人推理。
+适用：实际生产。本地运行 FreeVideoAI，云端 GPU 运行 TTS 和数字人推理。
 
 ### 步骤 1：租用云 GPU 实例
 
@@ -152,7 +152,7 @@ curl http://localhost:9880/health
 curl http://localhost:8010/health
 ```
 
-### 步骤 4：配置本地 KrVoiceAI
+### 步骤 4：配置本地 FreeVideoAI
 
 编辑本地 `config/default.yaml`：
 

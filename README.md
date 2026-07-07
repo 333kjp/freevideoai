@@ -34,7 +34,7 @@ python -m venv .venv && .venv\Scripts\activate     # Windows
 pip install -e .
 
 cp .env.example .env        # 按需填密钥（LLM 必填，云端引擎可选）
-python -m krvoiceai.ui.cli web --port 8000
+python start.py
 ```
 
 打开 http://127.0.0.1:8000 ：

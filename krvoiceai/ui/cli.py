@@ -6,14 +6,14 @@ import json
 import sys
 from pathlib import Path
 
-from ..app import KrVoiceAI
+from ..app import FreeVideoAI
 from ..core.logger import get_logger
 
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="krvoiceai",
-        description="KrVoiceAI - 虚拟人口播智能体",
+        prog="freevideoai",
+        description="FreeVideoAI - 虚拟人口播智能体",
     )
     sub = parser.add_subparsers(dest="command", help="子命令")
 
@@ -77,7 +77,7 @@ def main():
         parser.print_help()
         return 1
 
-    app = KrVoiceAI()
+    app = FreeVideoAI()
     logger = get_logger()
 
     if args.command == "run":
