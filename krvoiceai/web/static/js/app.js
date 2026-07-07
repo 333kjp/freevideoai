@@ -1,0 +1,4522 @@
+﻿/**
+ * AnchorForge Web App
+ * 前端交互逻辑
+ */
+
+const API_BASE = '';
+
+// ========== 工具函数 ==========
+
+async function api(path, options = {}) {
+  const url = API_BASE + path;
+  const opts = {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  };
+  if (opts.body && typeof opts.body === 'object' && !(opts.body instanceof FormData)) {
+    opts.body = JSON.stringify(opts.body);
+  } else if (opts.body instanceof FormData) {
+    // FormData：让浏览器自动设置 multipart Content-Type（含 boundary），不能手动指定
+    delete opts.headers['Content-Type'];
+  }
+  const resp = await fetch(url, opts);
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+    throw new Error(err.detail || `HTTP ${resp.status}`);
+  }
+  return resp.json();
+}
+
+function toast(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  const icons = {
+    success: '<i data-lucide="check" style="width:18px;height:18px"></i>',
+    error: '<i data-lucide="x" style="width:18px;height:18px"></i>',
+    info: '<i data-lucide="info" style="width:18px;height:18px"></i>',
+    warning: '<i data-lucide="alert-triangle" style="width:18px;height:18px"></i>'
+  };
+  el.innerHTML = `<span style="display:inline-flex;align-items:center">${icons[type] || ''}</span><span>${message}</span>`;
+  container.appendChild(el);
+  if (window.lucide) lucide.createIcons();
+  // 点击可提前关闭
+  el.style.cursor = 'pointer';
+  el.addEventListener('click', () => {
+    el.style.animation = 'slideIn 0.3s ease reverse';
+    setTimeout(() => el.remove(), 300);
+  });
+  setTimeout(() => {
+    if (el.parentNode) {
+      el.style.animation = 'slideIn 0.3s ease reverse';
+      setTimeout(() => el.remove(), 300);
+    }
+  }, 4000);
+}
+
+// 图片加载失败时回退为 Lucide 图标（供 onerror 内联调用）
+function setFallbackIcon(parent, lucideName) {
+  parent.innerHTML = `<i data-lucide="${lucideName}"></i>`;
+  if (window.lucide) lucide.createIcons();
+}
+
+// 设置按钮为「Lucide 图标 + 文字」并渲染图标
+function setBtnIcon(btn, lucideName, text) {
+  btn.innerHTML = text ? `<i data-lucide="${lucideName}"></i> ${text}` : `<i data-lucide="${lucideName}"></i>`;
+  if (window.lucide) lucide.createIcons();
+}
+
+// ========== 骨架屏（Skeleton Screen）工具 ==========
+
+/**
+ * 在容器内显示骨架屏卡片网格
+ * @param {HTMLElement} container - 目标容器
+ * @param {number} count - 骨架卡片数量
+ */
+function showSkeletonCards(container, count = 6) {
+  if (!container) return;
+  const cols = container.dataset.gridCols || 3;
+  container.innerHTML = '';
+  container.style.display = 'grid';
+  container.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+  container.style.gap = '16px';
+  for (let i = 0; i < count; i++) {
+    const card = document.createElement('div');
+    card.className = 'skeleton-card';
+    card.innerHTML = `
+      <div class="skeleton skeleton-thumb"></div>
+      <div class="skeleton skeleton-title"></div>
+      <div class="skeleton skeleton-meta"></div>
+    `;
+    container.appendChild(card);
+  }
+}
+
+/**
+ * 在容器内显示骨架屏行列表（用于表格/列表）
+ * @param {HTMLElement} container - 目标容器
+ * @param {number} count - 骨架行数量
+ */
+function showSkeletonRows(container, count = 5) {
+  if (!container) return;
+  container.innerHTML = '';
+  for (let i = 0; i < count; i++) {
+    const row = document.createElement('div');
+    row.className = 'skeleton-row';
+    row.innerHTML = `
+      <div class="skeleton skeleton-avatar"></div>
+      <div class="skeleton-content">
+        <div class="skeleton skeleton-line long"></div>
+        <div class="skeleton skeleton-line short"></div>
+      </div>
+    `;
+    container.appendChild(row);
+  }
+}
+
+/**
+ * 在容器内显示骨架屏文本行（用于简单文本列表）
+ * @param {HTMLElement} container - 目标容器
+ * @param {number} count - 骨架行数量
+ */
+function showSkeletonLines(container, count = 4) {
+  if (!container) return;
+  container.innerHTML = '';
+  for (let i = 0; i < count; i++) {
+    const line = document.createElement('div');
+    line.className = 'skeleton skeleton-line';
+    line.classList.add(i % 3 === 0 ? 'medium' : 'long');
+    container.appendChild(line);
+  }
+}
+
+// ========== 表单校验工具 ==========
+
+/**
+ * 设置输入框错误状态
+ * @param {HTMLElement} input - 输入框元素
+ * @param {string} msg - 错误信息（空则清除错误）
+ */
+function setFieldError(input, msg = '') {
+  if (!input) return;
+  input.classList.remove('error', 'success');
+  if (msg) {
+    input.classList.add('error');
+  }
+  // 查找或创建 field-error 元素
+  let errEl = input.parentNode.querySelector('.field-error');
+  if (!errEl) {
+    errEl = document.createElement('span');
+    errEl.className = 'field-error';
+    input.parentNode.insertBefore(errEl, input.nextSibling);
+  }
+  errEl.textContent = msg;
+}
+
+/**
+ * 设置输入框成功状态
+ */
+function setFieldSuccess(input) {
+  if (!input) return;
+  input.classList.remove('error');
+  input.classList.add('success');
+  const errEl = input.parentNode.querySelector('.field-error');
+  if (errEl) errEl.textContent = '';
+}
+
+/**
+ * URL 格式校验
+ * @param {string} url
+ * @returns {boolean}
+ */
+function isValidUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ID 格式校验（英文字母+数字，3-32位）
+ * @param {string} id
+ * @returns {boolean}
+ */
+function isValidId(id) {
+  return /^[a-zA-Z0-9]{3,32}$/.test(id);
+}
+
+function formatTime(ts) {
+  if (!ts) return '-';
+  return new Date(ts * 1000).toLocaleString('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+}
+
+function statusBadge(status) {
+  const map = {
+    success: ['badge-success', '成功'],
+    failed: ['badge-error', '失败'],
+    running: ['badge-info', '运行中'],
+    pending: ['badge-warning', '等待中'],
+    skipped: ['badge-muted', '跳过'],
+    cancelled: ['badge-muted', '已取消'],
+  };
+  const [cls, label] = map[status] || ['badge-muted', status];
+  return `<span class="badge ${cls}">${label}</span>`;
+}
+
+// ========== 页面导航 ==========
+
+const PAGES = [
+  'dashboard', 'wizard', 'generate', 'script', 'step-by-step', 'batch', 'timeline',
+  'avatars', 'voices', 'templates', 'jobs',
+  'settings-models', 'settings-video', 'settings-scene', 'settings-publish',
+  'health',
+];
+
+function navigate(page) {
+  PAGES.forEach(p => {
+    const pageEl = document.getElementById(`page-${p}`);
+    const navEl = document.getElementById(`nav-${p}`);
+    if (pageEl) pageEl.classList.remove('active');
+    if (navEl) navEl.classList.remove('active');
+  });
+  const targetPage = document.getElementById(`page-${page}`);
+  const targetNav = document.getElementById(`nav-${page}`);
+  if (targetPage) targetPage.classList.add('active');
+  if (targetNav) targetNav.classList.add('active');
+
+  // 更新底部导航栏激活状态（移动端）
+  document.querySelectorAll('.bottom-nav-item').forEach(item => {
+    item.classList.toggle('active', item.dataset.page === page);
+  });
+
+  // 移动端：导航后自动关闭侧边栏抽屉
+  closeSidebarDrawer();
+
+  // 滚动到顶部（移动端 body 滚动 / 桌面端 main-content 滚动）
+  const mainContent = document.querySelector('.main-content');
+  if (mainContent) mainContent.scrollTop = 0;
+  window.scrollTo(0, 0);
+
+  // 页面加载时刷新数据
+  if (page === 'dashboard') loadDashboard();
+  if (page === 'jobs') loadJobs();
+  if (page === 'avatars') loadAvatars();
+  if (page === 'voices') loadVoices();
+  if (page === 'health') loadHealth();
+  if (page === 'wizard') initWizard();
+  if (page === 'templates') { loadTemplatesCenter(); loadSceneTemplates(); loadPresetAvatars(); loadPresetVoices(); }
+  if (page === 'generate') { loadAvatarsForSelect(); loadVoicesForSelect(); }
+  if (page === 'step-by-step') { loadAvatarsForSelect2(); loadVoicesForSelect2(); }
+  if (page === 'batch') { loadAvatarsForSelect3(); loadVoicesForSelect3(); }
+  if (page === 'timeline') initTimelineEditor();
+  if (page === 'settings-models') { loadAllSettings(); loadHardwareProfile(); }
+  if (page === 'settings-video') loadVideoSettings();
+  if (page === 'settings-scene') loadSceneEffectSettings();
+  if (page === 'settings-publish') loadPublishSettings();
+
+  // 切换页面后重新渲染 Lucide 图标（覆盖动态生成的内容）
+  if (window.lucide) lucide.createIcons();
+}
+
+// ========== 移动端侧边栏抽屉 ==========
+
+function openSidebarDrawer() {
+  const sidebar = document.querySelector('.sidebar');
+  const overlay = document.getElementById('sidebar-overlay');
+  const toggle = document.getElementById('menu-toggle');
+  if (sidebar) sidebar.classList.add('open');
+  if (overlay) overlay.classList.add('active');
+  if (toggle) toggle.classList.add('active');
+}
+
+function closeSidebarDrawer() {
+  const sidebar = document.querySelector('.sidebar');
+  const overlay = document.getElementById('sidebar-overlay');
+  const toggle = document.getElementById('menu-toggle');
+  if (sidebar) sidebar.classList.remove('open');
+  if (overlay) overlay.classList.remove('active');
+  if (toggle) toggle.classList.remove('active');
+}
+
+// ========== 首页仪表盘 ==========
+
+async function loadDashboard() {
+  loadDashboardJobs();
+  loadDashboardTemplates();
+  loadDashboardStatus();
+}
+
+async function loadDashboardJobs() {
+  const container = document.getElementById('dash-recent-list');
+  if (!container) return;
+  showSkeletonRows(container, 4);
+  try {
+    const jobs = await api('/api/jobs?limit=8');
+    if (!jobs || !jobs.length) {
+      container.innerHTML = '<div class="empty-state"><div class="empty-state-icon"><i data-lucide="film"></i></div><div>还没有创作记录，点击上方按钮开始吧</div></div>';
+      if (window.lucide) lucide.createIcons();
+      return;
+    }
+    // 并行获取每个 job 的详情以拿到标题/封面
+    const detailPromises = jobs.slice(0, 8).map(j =>
+      api(`/api/jobs/${j.job_id}`).catch(() => null)
+    );
+    const details = await Promise.all(detailPromises);
+    container.innerHTML = jobs.slice(0, 8).map((j, i) => {
+      const detail = details[i] || {};
+      const output = detail.output || {};
+      const input = detail.input || {};
+      const title = output.title || input.script?.substring(0, 20) || j.job_id;
+      const coverPath = output.cover;
+      const coverHtml = coverPath
+        ? `<img src="/api/files?path=${encodeURIComponent(coverPath)}" alt="封面" onerror="setFallbackIcon(this.parentElement,'film')">`
+        : '<i data-lucide="film"></i>';
+      return `
+        <div class="recent-card" onclick="showJobDetail('${j.job_id}');navigate('jobs')">
+          <div class="recent-card-thumb">${coverHtml}</div>
+          <div class="recent-card-body">
+            <div class="recent-card-title">${escapeHtml(title)}</div>
+            <div class="recent-card-meta">
+              ${statusBadge(j.status)}
+              <span class="recent-card-time">${formatTime(j.created_at)}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    container.innerHTML = '<div class="empty-state"><div class="empty-state-icon"><i data-lucide="film"></i></div><div>加载失败，请稍后重试</div></div>';
+    if (window.lucide) lucide.createIcons();
+  }
+}
+
+async function loadDashboardTemplates() {
+  const grid = document.getElementById('dash-template-grid');
+  if (!grid) return;
+  showSkeletonCards(grid, 6);
+  try {
+    const templates = await ensureTemplates();
+    const entries = Object.entries(templates).slice(0, 6);
+    grid.innerHTML = entries.map(([key, tpl]) => `
+      <div class="template-card" data-key="${key}">
+        <div class="template-card-icon">${tpl.icon}</div>
+        <div class="template-card-label">${tpl.label}</div>
+        <div class="template-card-desc">${tpl.description}</div>
+        <div class="template-card-tags">
+          <span class="template-card-tag">${tpl.subtitle_preset}</span>
+          <span class="template-card-tag">${tpl.emotion}</span>
+        </div>
+      </div>
+    `).join('');
+    grid.querySelectorAll('.template-card').forEach(card => {
+      card.addEventListener('click', () => applyDashboardTemplate(card.dataset.key));
+    });
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    grid.innerHTML = '<div class="empty-state"><div class="empty-state-icon"><i data-lucide="palette"></i></div><div>模板加载失败</div></div>';
+    if (window.lucide) lucide.createIcons();
+  }
+}
+
+async function applyDashboardTemplate(templateId) {
+  try {
+    const result = await api('/api/templates/apply', {
+      method: 'POST',
+      body: { template_id: templateId },
+    });
+    if (result.success) {
+      toast(result.message || '模板已应用，即将进入创作向导', 'success');
+      navigate('wizard');
+    } else {
+      toast(result.message || '应用失败', 'error');
+    }
+  } catch (e) {
+    toast(`应用模板失败: ${e.message}`, 'error');
+  }
+}
+
+async function loadDashboardStatus() {
+  const bar = document.getElementById('dash-status-bar');
+  if (!bar) return;
+  try {
+    const health = await api('/api/health');
+    const items = bar.querySelectorAll('.status-bar-item');
+    items.forEach(item => {
+      const key = item.dataset.key;
+      item.classList.remove('ok', 'warn', 'error');
+      let ok = false, warn = false;
+      if (key === 'ffmpeg') ok = !!health.ffmpeg;
+      else if (key === 'llm') ok = !health.llm_mock;
+      else if (key === 'tts') ok = !!health.gpu_tts;
+      else if (key === 'avatar') ok = !!health.gpu_avatar;
+      if (ok) item.classList.add('ok');
+      else item.classList.add('warn');
+    });
+  } catch (e) {
+    /* 忽略 */
+  }
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+// ========== ASS 颜色转换 ==========
+// ASS 格式 &HBBGGRR（如 &H00FFFFFF 是白色）<-> HEX #RRGGBB
+
+function assToHex(ass) {
+  // &H00FFFFFF -> #FFFFFF（取后6位反转 BBGGRR -> RRGGBB）
+  if (!ass) return '#FFFFFF';
+  let s = String(ass).replace('&H', '').replace('&h', '');
+  // 去掉前导的 alpha（如 00），保留后6位
+  if (s.length === 8) s = s.slice(2);
+  if (s.length !== 6) return '#FFFFFF';
+  const bb = s.slice(0, 2);
+  const gg = s.slice(2, 4);
+  const rr = s.slice(4, 6);
+  return '#' + rr + gg + bb;
+}
+
+function hexToAss(hex) {
+  // #FFD040 -> &H0040D0FF（RRGGBB -> BBGGRR，前缀 &H00）
+  if (!hex) return '&H00FFFFFF';
+  let s = String(hex).replace('#', '');
+  if (s.length !== 6) return '&H00FFFFFF';
+  const rr = s.slice(0, 2);
+  const gg = s.slice(2, 4);
+  const bb = s.slice(4, 6);
+  return '&H00' + bb + gg + rr;
+}
+
+// ========== 创作预设缓存 ==========
+let _creativePresets = null;
+let _bgmLibrary = null;
+let _templatesCache = null;
+
+async function ensureCreativePresets() {
+  if (!_creativePresets) {
+    _creativePresets = await api('/api/creative/presets');
+  }
+  return _creativePresets;
+}
+
+async function ensureBgmLibrary() {
+  if (!_bgmLibrary) {
+    _bgmLibrary = await api('/api/bgm/library');
+  }
+  return _bgmLibrary;
+}
+
+async function ensureTemplates() {
+  if (!_templatesCache) {
+    _templatesCache = await api('/api/templates');
+  }
+  return _templatesCache;
+}
+
+// ========== 通用 UI 辅助函数 ==========
+
+function toggleCollapse(id, btn) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const shown = el.style.display !== 'none';
+  el.style.display = shown ? 'none' : 'block';
+  if (btn) btn.textContent = shown ? '展开' : '收起';
+}
+
+// 绑定按钮卡片网格单选：点击切换 active，同组互斥
+function bindBtnCardGrid(gridId, onSelect) {
+  const grid = document.getElementById(gridId);
+  if (!grid) return;
+  grid.querySelectorAll('.btn-card').forEach(btn => {
+    btn.addEventListener('click', () => {
+      grid.querySelectorAll('.btn-card').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      if (onSelect) onSelect(btn.dataset.value);
+    });
+  });
+}
+
+// 获取按钮卡片网格当前选中值
+function getBtnCardValue(gridId) {
+  const grid = document.getElementById(gridId);
+  if (!grid) return null;
+  const active = grid.querySelector('.btn-card.active');
+  return active ? active.dataset.value : null;
+}
+
+// 设置按钮卡片网格选中值
+function setBtnCardValue(gridId, value) {
+  const grid = document.getElementById(gridId);
+  if (!grid) return;
+  grid.querySelectorAll('.btn-card').forEach(b => {
+    b.classList.toggle('active', b.dataset.value === value);
+  });
+}
+
+// 渲染按钮卡片网格（从预设生成）
+function renderBtnCardGrid(gridId, presets, iconMap) {
+  const grid = document.getElementById(gridId);
+  if (!grid) return;
+  grid.innerHTML = Object.entries(presets).map(([key, info]) => `
+    <button class="btn-card" data-value="${key}" type="button">
+      ${iconMap && iconMap[key] ? `<div class="btn-card-icon">${iconMap[key]}</div>` : ''}
+      <div class="btn-card-label">${info.label}</div>
+      <div class="btn-card-desc">${info.description || ''}</div>
+    </button>
+  `).join('');
+}
+
+// 渲染字幕样式预设网格（可视化预览）
+function renderSubtitleStyleGrid(gridId, presets, selectedKey, onSelect) {
+  const grid = document.getElementById(gridId);
+  if (!grid) return;
+  grid.innerHTML = Object.entries(presets).map(([key, info]) => {
+    const color = assToHex(info.primary_color);
+    const outline = assToHex(info.outline_color);
+    const stroke = info.outline_width || 2;
+    const shadow = info.shadow_color ? assToHex(info.shadow_color) : 'transparent';
+    return `
+      <div class="subtitle-style-card ${key === selectedKey ? 'active' : ''}" data-key="${key}">
+        <div class="subtitle-style-preview" style="color:${color};text-shadow:-${stroke}px -${stroke}px 0 ${outline},${stroke}px -${stroke}px 0 ${outline},-${stroke}px ${stroke}px 0 ${outline},${stroke}px ${stroke}px 0 ${outline},2px 2px 4px ${shadow}">示例字幕效果</div>
+        <div class="subtitle-style-name">${info.label}</div>
+      </div>
+    `;
+  }).join('');
+  grid.querySelectorAll('.subtitle-style-card').forEach(card => {
+    card.addEventListener('click', () => {
+      grid.querySelectorAll('.subtitle-style-card').forEach(c => c.classList.remove('active'));
+      card.classList.add('active');
+      if (onSelect) onSelect(card.dataset.key);
+    });
+  });
+}
+
+// 填充下拉选项（从预设）
+function fillSelect(selectId, presets, valueKey) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  sel.innerHTML = Object.entries(presets).map(([key, info]) =>
+    `<option value="${key}">${info.label}</option>`
+  ).join('');
+}
+
+// ========== 创作向导 ==========
+
+const POSE_ICONS = { standing: '🧍', sitting: '🪑', half_body: '🧍', closeup: '👤' };
+const EMOTION_ICONS = { neutral: '😐', calm: '😌', excited: '🤩', gentle: '😊', serious: '😐', cheerful: '😄' };
+
+let wizardState = {
+  currentStep: 1,
+  selectedTemplate: null,
+  selectedSubtitleStyle: null,
+  wizScriptTab: 'manual',
+  wizScriptAction: 'polish',
+  initialized: false,
+  sceneCategory: null,  // 从首页场景卡带入的分类
+};
+
+// 场景分类 → 推荐默认配置（对标旗博士/万兴播爆"选场景即配好参数"）
+const SCENE_CATEGORY_DEFAULTS = {
+  self_media: {
+    label: '自媒体口播',
+    subtitle_preset: 'douyin_hot',
+    subtitle_animation: 'bounce',
+    bgm_track: 'vlog_chill',
+    emotion: 'cheerful',
+    filter: 'vlog',
+    transition: 'slideleft',
+    speech_speed: 1.0,
+  },
+  marketing: {
+    label: '营销推广',
+    subtitle_preset: 'pop_pink',
+    subtitle_animation: 'bounce',
+    bgm_track: 'upbeat_corporate',
+    emotion: 'excited',
+    filter: 'vivid',
+    transition: 'zoom',
+    speech_speed: 1.1,
+  },
+  knowledge: {
+    label: '知识科普',
+    subtitle_preset: 'tech_blue',
+    subtitle_animation: 'fade',
+    bgm_track: 'ambient_calm',
+    emotion: 'neutral',
+    filter: 'none',
+    transition: 'fade',
+    speech_speed: 0.95,
+  },
+  enterprise: {
+    label: '政企宣传',
+    subtitle_preset: 'classic_gold',
+    subtitle_animation: 'fade',
+    bgm_track: 'upbeat_corporate',
+    emotion: 'neutral',
+    filter: 'cinematic',
+    transition: 'fade',
+    speech_speed: 0.95,
+  },
+};
+
+function initWizard() {
+  if (!wizardState.initialized) {
+    wizardState.initialized = true;
+    loadWizardData();
+  }
+  // 若从首页场景卡进入，应用对应分类的推荐默认值
+  if (wizardState.sceneCategory) {
+    applySceneCategoryDefaults(wizardState.sceneCategory);
+  }
+  // 若从场景模板进入，预填文案
+  if (wizardState.sceneScript) {
+    setTimeout(() => {
+      const wizScript = document.getElementById('wiz-script');
+      if (wizScript) {
+        wizScript.value = wizardState.sceneScript;
+        updateScriptStats(wizardState.sceneScript);
+      }
+    }, 500);
+  }
+}
+
+// 应用场景分类推荐默认配置到向导表单（对标万兴播爆"选场景即配好参数"）
+function applySceneCategoryDefaults(scene) {
+  const defaults = SCENE_CATEGORY_DEFAULTS[scene];
+  if (!defaults) return;
+  try {
+    // 字幕样式
+    wizardState.selectedSubtitleStyle = defaults.subtitle_preset;
+    const subAnim = document.getElementById('wiz-sub-anim');
+    if (subAnim) subAnim.value = defaults.subtitle_animation;
+    // 滤镜/转场
+    const filterSel = document.getElementById('wiz-filter');
+    if (filterSel) filterSel.value = defaults.filter;
+    const transSel = document.getElementById('wiz-transition');
+    if (transSel) transSel.value = defaults.transition;
+    // 语速
+    const speed = document.getElementById('wiz-speed');
+    if (speed) speed.value = defaults.speech_speed;
+    // BGM
+    const bgmEnabled = document.getElementById('wiz-bgm-enabled');
+    const bgmTrack = document.getElementById('wiz-bgm-track');
+    if (bgmEnabled) bgmEnabled.checked = true;
+    if (bgmTrack) bgmTrack.value = defaults.bgm_track;
+    const bgmGroup = document.getElementById('wiz-bgm-group');
+    if (bgmGroup) bgmGroup.style.display = 'block';
+    // 情感（btn-card-grid）
+    setBtnCardValue('wiz-emotion-grid', defaults.emotion);
+    toast(`已应用「${defaults.label}」推荐配置：字幕/${defaults.subtitle_preset} · 滤镜/${defaults.filter} · 转场/${defaults.transition}`, 'success');
+  } catch (e) {
+    console.warn('应用场景默认配置失败:', e.message);
+  }
+}
+
+async function loadWizardData() {
+  try {
+    const [presets, templates, bgmLib, avatars, voices] = await Promise.all([
+      ensureCreativePresets(),
+      ensureTemplates(),
+      ensureBgmLibrary(),
+      api('/api/avatars').catch(() => []),
+      api('/api/voices').catch(() => []),
+    ]);
+
+    // 步骤1：模板网格
+    renderWizardTemplateGrid(templates);
+
+    // 步骤2：姿态网格
+    renderBtnCardGrid('wiz-pose-grid', presets.poses, POSE_ICONS);
+    setBtnCardValue('wiz-pose-grid', 'half_body');
+    bindBtnCardGrid('wiz-pose-grid');
+    bindBtnCardGrid('wiz-position-grid');
+    bindBtnCardGrid('wiz-bg-type-grid', (val) => {
+      document.getElementById('wiz-bg-color-group').style.display = val === 'solid' ? 'block' : 'none';
+      document.getElementById('wiz-bg-image-group').style.display = val === 'image' ? 'block' : 'none';
+    });
+
+    // 步骤2：生成引擎选择
+    initWizardEngineGrid();
+
+    // 形象/音色卡片网格
+    renderWizardAvatarGrid(avatars);
+    renderWizardVoiceGrid(voices);
+
+    // 步骤3：文案 Tab 切换
+    document.querySelectorAll('[data-wiztab]').forEach(tab => {
+      tab.addEventListener('click', () => {
+        wizardState.wizScriptTab = tab.dataset.wiztab;
+        document.querySelectorAll('[data-wiztab]').forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById('wiz-script-manual')?.classList.remove('active');
+        document.getElementById('wiz-script-ai')?.classList.remove('active');
+        document.getElementById('wiz-script-extract')?.classList.remove('active');
+        document.getElementById('wiz-script-' + tab.dataset.wiztab)?.classList.add('active');
+      });
+    });
+
+    // 文案 AI 处理动作
+    document.querySelectorAll('[data-wizaction]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        wizardState.wizScriptAction = btn.dataset.wizaction;
+        document.querySelectorAll('[data-wizaction]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('wiz-style-group').style.display = btn.dataset.wizaction === 'style' ? 'block' : 'none';
+      });
+    });
+
+    // 步骤4：情感网格
+    renderBtnCardGrid('wiz-emotion-grid', presets.emotions, EMOTION_ICONS);
+    setBtnCardValue('wiz-emotion-grid', 'neutral');
+    bindBtnCardGrid('wiz-emotion-grid');
+
+    // 步骤5：字幕样式预设
+    renderSubtitleStyleGrid('wiz-subtitle-style-grid', presets.subtitle_styles, null, (key) => {
+      wizardState.selectedSubtitleStyle = key;
+      applySubtitleStylePreset(key);
+    });
+    fillSelect('wiz-sub-anim', presets.subtitle_animations);
+    fillSelect('wiz-transition', presets.transitions);
+    fillSelect('wiz-filter', presets.filters);
+
+    // BGM 曲目
+    const bgmSel = document.getElementById('wiz-bgm-track');
+    bgmSel.innerHTML = Object.entries(bgmLib).map(([key, info]) =>
+      `<option value="${key}">${info.label}（${info.mood}）</option>`
+    ).join('');
+
+    // 开关联动
+    document.getElementById('wiz-show-logo').addEventListener('change', e => {
+      document.getElementById('wiz-logo-position-group').style.display = e.target.checked ? 'block' : 'none';
+    });
+    document.getElementById('wiz-bgm-enabled').addEventListener('change', e => {
+      document.getElementById('wiz-bgm-group').style.display = e.target.checked ? 'block' : 'none';
+    });
+    document.getElementById('wiz-watermark-enabled').addEventListener('change', e => {
+      document.getElementById('wiz-watermark-group').style.display = e.target.checked ? 'block' : 'none';
+    });
+
+    // 文案字数统计 + 时长预估 + 警告
+    document.getElementById('wiz-script').addEventListener('input', e => {
+      updateScriptStats(e.target.value);
+    });
+
+    // 文案 AI 工具栏
+    bindScriptToolbar();
+
+    // 绑定向导按钮
+    document.getElementById('wizard-apply-template-btn').addEventListener('click', wizardApplyTemplate);
+    document.getElementById('wizard-skip-template-btn').addEventListener('click', wizardSkipTemplate);
+    document.getElementById('wiz-ai-generate-btn').addEventListener('click', wizardAiGenerate);
+    document.getElementById('wiz-extract-btn').addEventListener('click', wizardExtractScript);
+    bindShareTextPreview(); // 分享文本实时解析预览
+    // 自由创作卡片：取消模板选择
+    const freeCard = document.querySelector('#wiz-template-grid .template-card[data-tplid=""]');
+    if (freeCard) freeCard.addEventListener('click', () => selectScriptTemplate(freeCard, { name: '自由创作', structure: '不套用模板，由 AI 自由发挥' }));
+    loadScriptTemplates(); // 异步加载爆款模板卡片
+    document.getElementById('wiz-script-process-btn').addEventListener('click', wizardScriptProcess);
+    document.getElementById('wiz-generate-btn').addEventListener('click', wizardGenerate);
+    document.getElementById('wiz-prev-btn').addEventListener('click', () => wizardGoToStep(wizardState.currentStep - 1));
+    document.getElementById('wiz-next-btn').addEventListener('click', wizardNext);
+
+    renderWizardStepper();
+    renderPipeline({}); // 初始化向导进度
+    const wizPipeline = document.getElementById('wiz-pipeline');
+    if (wizPipeline) wizPipeline.innerHTML = STEP_ORDER.map(step => {
+      const info = STEP_INFO[step];
+      return `<div class="pipeline-step pending"><div class="step-icon">○</div><div class="step-info"><div class="step-name">${info.icon} ${info.name}</div><div class="step-status">等待中</div></div></div>`;
+    }).join('');
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    toast(`加载向导数据失败: ${e.message}`, 'error');
+    console.error(e);
+  }
+}
+
+// 模板卡标签：预设 key → 中文名（预设未加载时回退原 key）
+function tplTagLabels(tpl) {
+  const p = _creativePresets || {};
+  const pick = (dict, key) => (dict && dict[key] && dict[key].label) || key;
+  return [
+    '字幕·' + pick(p.subtitle_styles, tpl.subtitle_preset),
+    '情感·' + pick(p.emotions, tpl.emotion),
+    '滤镜·' + pick(p.filters, tpl.filter),
+    '转场·' + pick(p.transitions, tpl.transition),
+  ];
+}
+
+function renderWizardTemplateGrid(templates) {
+  const grid = document.getElementById('wizard-template-grid');
+  if (!grid) return;
+  grid.innerHTML = Object.entries(templates).map(([key, tpl]) => `
+    <div class="template-card" data-key="${key}">
+      <div class="template-card-icon">${tpl.icon}</div>
+      <div class="template-card-label">${tpl.label}</div>
+      <div class="template-card-desc">${tpl.description}</div>
+      <div class="template-card-tags">
+        ${tplTagLabels(tpl).slice(0, 3).map(t => `<span class="template-card-tag">${t}</span>`).join('')}
+      </div>
+    </div>
+  `).join('');
+  grid.querySelectorAll('.template-card').forEach(card => {
+    card.addEventListener('click', () => {
+      grid.querySelectorAll('.template-card').forEach(c => c.classList.remove('selected'));
+      card.classList.add('selected');
+      wizardState.selectedTemplate = card.dataset.key;
+    });
+  });
+}
+
+// 生成引擎选择（向导第2步）：读/写全局 avatar.provider，切换即热生效（后端设置监听器会重建引擎）
+const WIZ_ENGINE_HINTS = {
+  musetalk_local: '本地 GPU 生成，免费。想让身体也动起来：注册形象时上传 10-30 秒说话视频而非照片。',
+  omnihuman_api: '云端生成，表情/手势/运镜全驱动，效果最接近真人；约 1 元/秒、单段音频 ≤60 秒。表演提示词可在 设置→模型配置→数字人 微调。',
+};
+
+async function initWizardEngineGrid() {
+  const grid = document.getElementById('wiz-engine-grid');
+  if (!grid) return;
+  bindBtnCardGrid('wiz-engine-grid', async (val) => {
+    try {
+      await api('/api/settings/avatar', { method: 'PUT', body: { section: 'avatar', data: { provider: val } } });
+      toast(val === 'omnihuman_api' ? '已切换：云端即梦全身驱动' : '已切换：本地唇形同步', 'success');
+      updateWizEngineHint(val);
+    } catch (e) {
+      toast(`切换引擎失败: ${e.message}`, 'error');
+    }
+  });
+  // 表演提示词：失焦保存到 avatar.omnihuman.prompt（与设置页同一配置）
+  const promptEl = document.getElementById('wiz-omni-prompt');
+  if (promptEl && !promptEl.dataset.bound) {
+    promptEl.dataset.bound = '1';
+    promptEl.addEventListener('change', async () => {
+      try {
+        await api('/api/settings/avatar', {
+          method: 'PUT',
+          body: { section: 'avatar', data: { omnihuman: { prompt: promptEl.value.trim().slice(0, 300) } } },
+        });
+        toast('表演提示词已保存', 'success');
+      } catch (e) {
+        toast(`提示词保存失败: ${e.message}`, 'error');
+      }
+    });
+  }
+  try {
+    const settings = await api('/api/settings');
+    const cur = (settings.avatar && settings.avatar.provider) || 'mock';
+    if (promptEl) promptEl.value = (settings.avatar && settings.avatar.omnihuman && settings.avatar.omnihuman.prompt) || '';
+    if (grid.querySelector(`.btn-card[data-value="${cur}"]`)) {
+      setBtnCardValue('wiz-engine-grid', cur);
+      updateWizEngineHint(cur);
+    } else {
+      const hint = document.getElementById('wiz-engine-hint');
+      if (hint) hint.textContent = `当前引擎：${cur}（演示/兜底档，点上方卡片可切换为正式引擎）`;
+    }
+  } catch (e) {
+    console.warn('引擎状态读取失败:', e.message);
+  }
+}
+
+async function updateWizEngineHint(val) {
+  const promptGroup = document.getElementById('wiz-omni-prompt-group');
+  if (promptGroup) promptGroup.style.display = val === 'omnihuman_api' ? 'block' : 'none';
+  const el = document.getElementById('wiz-engine-hint');
+  if (!el) return;
+  el.textContent = WIZ_ENGINE_HINTS[val] || '';
+  if (val === 'omnihuman_api') {
+    try {
+      const ks = await api('/api/settings/cloud-keys');
+      if (!(ks.VOLC_ACCESS_KEY && ks.VOLC_SECRET_KEY && ks.VOLC_TOS_BUCKET)) {
+        el.innerHTML = '⚠️ 尚未配置火山密钥，云端生成会失败——请到 设置 → 模型配置 → 云端引擎密钥 填好再用。';
+      }
+    } catch (e) { /* 密钥状态查询失败不阻塞提示 */ }
+  }
+}
+
+// 渲染数字人卡片网格
+function renderWizardAvatarGrid(avatars) {
+  const grid = document.getElementById('wiz-avatar-grid');
+  if (!grid) return;
+  const list = avatars && avatars.length ? avatars : [{ avatar_id: 'default', reference_image: null }];
+  grid.innerHTML = list.map(a => {
+    const id = a.avatar_id;
+    const mode = a.meta?.mode || 'mock';
+    const hasLipSync = a.meta?.has_lip_sync || mode === 'wav2lip';
+    const lipBadge = hasLipSync
+      ? '<span style="position:absolute;top:4px;right:4px;background:#10b981;color:#fff;font-size:9px;padding:1px 4px;border-radius:3px;display:inline-flex;align-items:center;gap:2px"><i data-lucide="smile" style="width:11px;height:11px"></i> 唇形</span>'
+      : '';
+    const imgHtml = `<img src="/api/avatars/${encodeURIComponent(id)}/preview" alt="${id}" onerror="setFallbackIcon(this.parentElement,'user-round')">`;
+    return `
+      <div class="avatar-card" data-id="${id}" style="position:relative">
+        <div class="avatar-card-img">${imgHtml}${lipBadge}</div>
+        <div class="avatar-card-id">${id}</div>
+      </div>
+    `;
+  }).join('');
+  if (window.lucide) lucide.createIcons();
+  // 默认选中第一个
+  const firstId = list[0].avatar_id;
+  document.getElementById('wiz-avatar').value = firstId;
+  grid.querySelectorAll('.avatar-card').forEach(card => {
+    if (card.dataset.id === firstId) card.classList.add('selected');
+    card.addEventListener('click', () => {
+      const isSelected = card.classList.contains('selected');
+      grid.querySelectorAll('.avatar-card').forEach(c => c.classList.remove('selected'));
+      if (isSelected) {
+        // 再次点击取消，但仍保留一个默认值
+        document.getElementById('wiz-avatar').value = firstId;
+      } else {
+        card.classList.add('selected');
+        document.getElementById('wiz-avatar').value = card.dataset.id;
+      }
+    });
+  });
+}
+
+// 渲染音色卡片网格
+function renderWizardVoiceGrid(voices) {
+  const grid = document.getElementById('wiz-voice-grid');
+  if (!grid) return;
+  const list = voices && voices.length ? voices : [{ voice_id: 'default', type: 'provider_default', provider: 'mock' }];
+  grid.innerHTML = list.map(v => {
+    const id = v.voice_id;
+    const type = v.type || 'custom';
+    const provider = v.provider || 'mock';
+    const typeLabel = type === 'provider_default' || type === 'default' ? '默认' : '自定义';
+    const typeClass = type === 'provider_default' || type === 'default' ? 'type-default' : 'type-custom';
+    return `
+      <div class="voice-card" data-id="${id}">
+        <div class="voice-card-header">
+          <div class="voice-card-info">
+            <div class="voice-card-name">${id}</div>
+            <div class="voice-card-tags">
+              <span class="voice-card-tag ${typeClass}">${typeLabel}</span>
+              <span class="voice-card-tag provider">${provider}</span>
+            </div>
+          </div>
+          <button class="voice-preview-btn" data-voice="${id}" data-sample="${v.sample ? '1' : ''}" type="button" title="${v.sample ? '试听原声（秒放，不占算力）' : '试听（需合成一句短语）'}"><i data-lucide="play"></i></button>
+        </div>
+      </div>
+    `;
+  }).join('');
+  if (window.lucide) lucide.createIcons();
+  // 默认选中第一个
+  const firstId = list[0].voice_id;
+  document.getElementById('wiz-voice').value = firstId;
+  grid.querySelectorAll('.voice-card').forEach(card => {
+    if (card.dataset.id === firstId) card.classList.add('selected');
+    card.addEventListener('click', e => {
+      // 点击试听按钮不触发选中
+      if (e.target.closest('.voice-preview-btn')) return;
+      const isSelected = card.classList.contains('selected');
+      grid.querySelectorAll('.voice-card').forEach(c => c.classList.remove('selected'));
+      if (isSelected) {
+        document.getElementById('wiz-voice').value = firstId;
+      } else {
+        card.classList.add('selected');
+        document.getElementById('wiz-voice').value = card.dataset.id;
+      }
+    });
+  });
+  // 试听按钮
+  grid.querySelectorAll('.voice-preview-btn').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      playVoicePreview(btn.dataset.voice, btn, btn.dataset.sample === '1');
+    });
+  });
+}
+
+// 试听音色
+let _currentPreviewAudio = null;
+let _currentPreviewBtn = null;
+let _previewSynthPending = false; // 合成请求在途（服务端无法中途终止，靠此标记防止叠加占用算力）
+let _previewSynthSeq = 0;         // 递增序号：用户取消后丢弃迟到的合成结果
+
+function _resetPreviewBtn(btn) {
+  btn.classList.remove('playing');
+  setBtnIcon(btn, 'play', '');
+}
+
+async function playVoicePreview(voiceId, btn, hasSample) {
+  // 与"试听原声"播放器互斥，避免两条音频叠音
+  if (typeof _voiceSampleAudio !== 'undefined' && _voiceSampleAudio) {
+    _voiceSampleAudio.pause();
+    if (_voiceSampleBtn) setBtnIcon(_voiceSampleBtn, 'play', '试听原声');
+    _voiceSampleAudio = null;
+    _voiceSampleBtn = null;
+  }
+  // 如果正在播放，停止
+  if (_currentPreviewAudio && !_currentPreviewAudio.paused) {
+    _currentPreviewAudio.pause();
+    if (_currentPreviewBtn) _resetPreviewBtn(_currentPreviewBtn);
+    // 如果点的是同一个按钮，仅停止
+    if (_currentPreviewBtn === btn) {
+      _currentPreviewAudio = null;
+      _currentPreviewBtn = null;
+      return;
+    }
+    _currentPreviewAudio = null;
+    _currentPreviewBtn = null;
+  }
+  // 合成请求在途：同按钮再点=取消本次试听（迟到结果直接丢弃），不叠加新合成
+  if (_previewSynthPending) {
+    if (_currentPreviewBtn === btn) {
+      _previewSynthSeq++;
+      _previewSynthPending = false;
+      _resetPreviewBtn(btn);
+      _currentPreviewBtn = null;
+      toast('已取消试听', 'info');
+    } else {
+      toast('上一个试听仍在合成中，请稍候或先取消', 'info');
+    }
+    return;
+  }
+  btn.classList.add('playing');
+  _currentPreviewBtn = btn;
+
+  const playAudio = async (url) => {
+    setBtnIcon(btn, 'pause', '');
+    const audio = new Audio(url);
+    _currentPreviewAudio = audio;
+    audio.addEventListener('ended', () => {
+      _resetPreviewBtn(btn);
+      _currentPreviewAudio = null;
+      _currentPreviewBtn = null;
+    });
+    audio.addEventListener('error', () => {
+      _resetPreviewBtn(btn);
+      _currentPreviewAudio = null;
+      _currentPreviewBtn = null;
+      toast('音频播放失败', 'error');
+    });
+    await audio.play();
+  };
+
+  // 已注册音色：直接播放注册时的原声样本——秒放、零合成、不占算力
+  if (hasSample) {
+    try {
+      await playAudio(`/api/voices/${encodeURIComponent(voiceId)}/sample`);
+    } catch (e) {
+      _resetPreviewBtn(btn);
+      _currentPreviewAudio = null;
+      _currentPreviewBtn = null;
+      toast(`试听失败: ${e.message}`, 'error');
+    }
+    return;
+  }
+
+  // 无原声样本（引擎默认音色）：走轻量试听接口合成一句固定短语（有结果缓存，第二次秒回）
+  setBtnIcon(btn, 'loader', '');
+  const seq = ++_previewSynthSeq;
+  _previewSynthPending = true;
+  try {
+    const result = await api('/api/preview/tts', {
+      method: 'POST',
+      body: { text: '你好，这是音色试听。', voice_id: voiceId },
+    });
+    if (seq !== _previewSynthSeq) return; // 用户已取消，丢弃结果
+    _previewSynthPending = false;
+    if (!result.success || !result.audio_path) {
+      throw new Error(result.error || '未返回音频文件');
+    }
+    await playAudio(`/api/files?path=${encodeURIComponent(result.audio_path)}`);
+  } catch (e) {
+    if (seq !== _previewSynthSeq) return;
+    _previewSynthPending = false;
+    _resetPreviewBtn(btn);
+    _currentPreviewAudio = null;
+    _currentPreviewBtn = null;
+    toast(`试听失败: ${e.message}`, 'error');
+  }
+}
+
+// 文案字数统计 + 时长预估 + 警告
+function updateScriptStats(text) {
+  const len = text.length;
+  const duration = Math.ceil(len / 4); // 每秒4字
+  const countEl = document.getElementById('wiz-script-count');
+  if (countEl) countEl.textContent = `${len} 字`;
+  const statsEl = document.getElementById('wiz-script-stats');
+  if (statsEl) {
+    statsEl.querySelector('.script-stats-count').textContent = `字数 ${len} 字`;
+    statsEl.querySelector('.script-stats-duration').textContent = `预估时长 ${duration} 秒`;
+  }
+  const warningEl = document.getElementById('wiz-script-warning');
+  if (warningEl) {
+    if (len > 500) {
+      warningEl.style.display = 'block';
+      warningEl.innerHTML = '<i data-lucide="alert-triangle"></i> 文案较长，生成时间可能增加';
+      if (window.lucide) lucide.createIcons();
+    } else {
+      warningEl.style.display = 'none';
+    }
+  }
+}
+
+// 绑定文案 AI 工具栏
+function bindScriptToolbar() {
+  const polishBtn = document.getElementById('wiz-polish-btn');
+  const polishMenu = document.getElementById('wiz-polish-menu');
+  if (polishBtn && polishMenu) {
+    polishBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      polishMenu.classList.toggle('open');
+    });
+    polishMenu.querySelectorAll('.script-dropdown-item').forEach(item => {
+      item.addEventListener('click', () => {
+        polishMenu.classList.remove('open');
+        wizardScriptQuickProcess('polish', item.dataset.style);
+      });
+    });
+    document.addEventListener('click', () => polishMenu.classList.remove('open'));
+  }
+  const expandBtn = document.getElementById('wiz-expand-btn');
+  if (expandBtn) expandBtn.addEventListener('click', () => wizardScriptQuickProcess('expand', null));
+  const shortenBtn = document.getElementById('wiz-shorten-btn');
+  if (shortenBtn) shortenBtn.addEventListener('click', () => wizardScriptQuickProcess('shorten', null));
+  const smoothBtn = document.getElementById('wiz-smooth-btn');
+  if (smoothBtn) smoothBtn.addEventListener('click', () => wizardScriptQuickProcess('smooth', null));
+  const hookBtn = document.getElementById('wiz-hook-btn');
+  if (hookBtn) hookBtn.addEventListener('click', () => wizardScriptQuickProcess('hook', null));
+  const clearBtn = document.getElementById('wiz-clear-btn');
+  if (clearBtn) clearBtn.addEventListener('click', () => {
+    document.getElementById('wiz-script').value = '';
+    updateScriptStats('');
+    toast('已清空文案', 'info');
+  });
+  const analyzeBtn = document.getElementById('wiz-analyze-btn');
+  if (analyzeBtn) analyzeBtn.addEventListener('click', analyzeViralScript);
+  const previewTtsBtn = document.getElementById('wiz-preview-tts-btn');
+  if (previewTtsBtn) previewTtsBtn.addEventListener('click', previewScriptTts);
+  const viralCloseBtn = document.getElementById('wiz-viral-close');
+  if (viralCloseBtn) viralCloseBtn.addEventListener('click', () => {
+    document.getElementById('wiz-viral-analysis').style.display = 'none';
+  });
+}
+
+// 文案快速 AI 处理（工具栏）
+async function wizardScriptQuickProcess(action, style) {
+  const script = document.getElementById('wiz-script').value.trim();
+  if (!script) { toast('请先输入文案', 'error'); return; }
+  const actionLabel = {polish:'润色',expand:'扩写',shorten:'缩写',smooth:'顺滑',hook:'钩子优化'}[action] || action;
+  toast(`正在执行 AI ${actionLabel}...`, 'info');
+  try {
+    const result = await api('/api/script/process', {
+      method: 'POST',
+      body: { script, action, style },
+    });
+    if (result.success) {
+      showScriptDiff(script, result.script, actionLabel, result.mock);
+    } else {
+      toast(`处理失败: ${result.error}`, 'error');
+    }
+  } catch (e) {
+    toast(`处理失败: ${e.message}`, 'error');
+  }
+}
+
+// 文案对比视图：显示原文 vs 修改后，让用户选择接受或取消
+function showScriptDiff(original, modified, actionLabel, isMock) {
+  const panel = document.getElementById('wiz-viral-analysis');
+  const body = document.getElementById('wiz-viral-body');
+  if (!panel || !body) {
+    // 降级：直接替换
+    document.getElementById('wiz-script').value = modified;
+    updateScriptStats(modified);
+    toast(`处理成功${isMock ? '（Mock 模式）' : ''}`, 'success');
+    return;
+  }
+  panel.style.display = 'block';
+  document.querySelector('.viral-analysis-title').innerHTML = `<i data-lucide="git-compare"></i> AI${actionLabel}对比`;
+  const origLines = original.split('\n');
+  const modLines = modified.split('\n');
+  body.innerHTML = `
+    <div class="script-diff-toolbar">
+      <span class="script-diff-info">原文 ${origLines.length} 行 / 修改后 ${modLines.length} 行</span>
+      <div class="script-diff-actions">
+        <button class="btn btn-sm btn-ghost" id="diff-cancel" type="button"><i data-lucide="x"></i> 取消</button>
+        <button class="btn btn-sm btn-primary" id="diff-accept" type="button"><i data-lucide="check"></i> 接受修改</button>
+      </div>
+    </div>
+    <div class="script-diff-grid">
+      <div class="script-diff-col">
+        <div class="script-diff-col-head">原文</div>
+        <div class="script-diff-content">${escapeHtml(original)}</div>
+      </div>
+      <div class="script-diff-col">
+        <div class="script-diff-col-head script-diff-modified">修改后${isMock ? '（Mock）' : ''}</div>
+        <div class="script-diff-content">${escapeHtml(modified)}</div>
+      </div>
+    </div>`;
+  lucide.createIcons();
+  document.getElementById('diff-accept').addEventListener('click', () => {
+    document.getElementById('wiz-script').value = modified;
+    updateScriptStats(modified);
+    panel.style.display = 'none';
+    toast(`已接受 AI${actionLabel}结果`, 'success');
+  });
+  document.getElementById('diff-cancel').addEventListener('click', () => {
+    panel.style.display = 'none';
+    toast('已取消修改', 'info');
+  });
+}
+
+function renderWizardStepper() {
+  const steps = document.querySelectorAll('.wizard-step');
+  const lines = document.querySelectorAll('.wizard-step-line');
+  steps.forEach((step, idx) => {
+    const stepNum = parseInt(step.dataset.step);
+    step.classList.remove('active', 'completed');
+    if (stepNum < wizardState.currentStep) {
+      step.classList.add('completed');
+    } else if (stepNum === wizardState.currentStep) {
+      step.classList.add('active');
+    }
+  });
+  lines.forEach((line, idx) => {
+    line.classList.toggle('completed', idx + 1 < wizardState.currentStep);
+  });
+  // 显示当前面板
+  document.querySelectorAll('.wizard-panel').forEach(p => p.classList.remove('active'));
+  const panel = document.getElementById(`wizard-panel-${wizardState.currentStep}`);
+  if (panel) panel.classList.add('active');
+  // 更新进度文本与按钮
+  document.getElementById('wiz-progress-text').textContent = `第 ${wizardState.currentStep} / 6 步`;
+  document.getElementById('wiz-prev-btn').disabled = wizardState.currentStep === 1;
+  const nextBtn = document.getElementById('wiz-next-btn');
+  if (wizardState.currentStep === 6) {
+    setBtnIcon(nextBtn, 'rocket', '开始生成');
+  } else {
+    nextBtn.innerHTML = '下一步 →';
+  }
+  // 进入步骤6时渲染汇总
+  if (wizardState.currentStep === 6) renderWizardSummary();
+}
+
+function wizardGoToStep(step) {
+  if (step < 1 || step > 6) return;
+  // 切换步骤前保存当前步骤配置
+  wizardSaveCurrentStep();
+  wizardState.currentStep = step;
+  renderWizardStepper();
+}
+
+function wizardNext() {
+  if (wizardState.currentStep >= 6) {
+    wizardGenerate();
+    return;
+  }
+  wizardSaveCurrentStep();
+  wizardState.currentStep++;
+  renderWizardStepper();
+}
+
+// 切换步骤时自动保存对应配置段
+async function wizardSaveCurrentStep() {
+  try {
+    if (wizardState.currentStep === 2) {
+      // scene 段
+      const data = collectWizardScene();
+      await api('/api/settings/scene', { method: 'PUT', body: { section: 'scene', data } });
+    } else if (wizardState.currentStep === 4) {
+      // audio 段（语音部分）
+      const data = collectWizardAudio();
+      await api('/api/settings/audio', { method: 'PUT', body: { section: 'audio', data } });
+    } else if (wizardState.currentStep === 5) {
+      // subtitle / audio(bgm) / effects 段
+      await Promise.all([
+        api('/api/settings/subtitle', { method: 'PUT', body: { section: 'subtitle', data: collectWizardSubtitle() } }),
+        api('/api/settings/audio', { method: 'PUT', body: { section: 'audio', data: collectWizardAudioWithBgm() } }),
+        api('/api/settings/effects', { method: 'PUT', body: { section: 'effects', data: collectWizardEffects() } }),
+      ]);
+    }
+  } catch (e) {
+    // 保存失败不阻塞流程，仅提示
+    console.warn('向导步骤保存失败:', e.message);
+  }
+}
+
+function collectWizardScene() {
+  return {
+    pose: getBtnCardValue('wiz-pose-grid') || 'half_body',
+    position: getBtnCardValue('wiz-position-grid') || 'center',
+    scale: parseFloat(document.getElementById('wiz-scale').value),
+    background_type: getBtnCardValue('wiz-bg-type-grid') || 'transparent',
+    background_color: document.getElementById('wiz-bg-color').value,
+    background_image: document.getElementById('wiz-bg-image').value,
+    show_logo: document.getElementById('wiz-show-logo').checked,
+    logo_position: document.getElementById('wiz-logo-position').value,
+  };
+}
+
+function collectWizardAudio() {
+  return {
+    speed: parseFloat(document.getElementById('wiz-speed').value),
+    volume: parseInt(document.getElementById('wiz-volume').value),
+    pitch: parseInt(document.getElementById('wiz-pitch').value),
+    emotion: getBtnCardValue('wiz-emotion-grid') || 'neutral',
+    pause_duration: parseFloat(document.getElementById('wiz-pause').value),
+    remove_silence: document.getElementById('wiz-remove-silence').checked,
+    voice_enhance: document.getElementById('wiz-voice-enhance').checked,
+  };
+}
+
+function collectWizardAudioWithBgm() {
+  const audio = collectWizardAudio();
+  audio.bgm = {
+    enabled: document.getElementById('wiz-bgm-enabled').checked,
+    track: document.getElementById('wiz-bgm-track').value,
+    volume: parseInt(document.getElementById('wiz-bgm-vol').value),
+    fade_in: parseFloat(document.getElementById('wiz-bgm-fadein').value),
+    fade_out: parseFloat(document.getElementById('wiz-bgm-fadeout').value),
+  };
+  return audio;
+}
+
+function collectWizardSubtitle() {
+  return {
+    preset: wizardState.selectedSubtitleStyle || 'minimal_white',
+    animation: document.getElementById('wiz-sub-anim').value,
+    position: document.getElementById('wiz-sub-position').value,
+    font_size: parseInt(document.getElementById('wiz-sub-size').value),
+    letter_spacing: parseInt(document.getElementById('wiz-sub-letter').value),
+    dual_line: document.getElementById('wiz-sub-dual').checked,
+    karaoke: document.getElementById('wiz-sub-karaoke').checked,
+  };
+}
+
+function collectWizardEffects() {
+  return {
+    transition: document.getElementById('wiz-transition').value,
+    filter: document.getElementById('wiz-filter').value,
+    filter_intensity: parseInt(document.getElementById('wiz-filter-intensity').value),
+    watermark: {
+      enabled: document.getElementById('wiz-watermark-enabled').checked,
+      text: document.getElementById('wiz-watermark-text').value,
+      position: document.getElementById('wiz-watermark-position').value,
+      opacity: parseInt(document.getElementById('wiz-watermark-opacity').value),
+    },
+    intro: {
+      enabled: document.getElementById('wiz-intro-enabled').checked,
+      text: document.getElementById('wiz-intro-text').value,
+      duration: parseInt(document.getElementById('wiz-intro-duration').value) || 3,
+    },
+    outro: {
+      enabled: document.getElementById('wiz-outro-enabled').checked,
+      text: document.getElementById('wiz-outro-text').value,
+      duration: parseInt(document.getElementById('wiz-outro-duration').value) || 3,
+    },
+  };
+}
+
+// 应用字幕样式预设到颜色配置（写入隐藏状态，保存时由 collectWizardSubtitle 处理）
+function applySubtitleStylePreset(key) {
+  if (!_creativePresets || !_creativePresets.subtitle_styles[key]) return;
+  wizardState.selectedSubtitleStyle = key;
+}
+
+async function wizardApplyTemplate() {
+  if (!wizardState.selectedTemplate) {
+    toast('请先选择一个模板', 'error');
+    return;
+  }
+  const btn = document.getElementById('wizard-apply-template-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 应用中...';
+  try {
+    const result = await api('/api/templates/apply', {
+      method: 'POST',
+      body: { template_id: wizardState.selectedTemplate },
+    });
+    if (result.success) {
+      toast(result.message || '模板已应用', 'success');
+      // 根据模板填充后续步骤默认值
+      const templates = await ensureTemplates();
+      const tpl = templates[wizardState.selectedTemplate];
+      if (tpl) {
+        wizardState.selectedSubtitleStyle = tpl.subtitle_preset;
+        if (_creativePresets) {
+          setBtnCardValue('wiz-emotion-grid', tpl.emotion);
+          const animSel = document.getElementById('wiz-sub-anim');
+          if (animSel) animSel.value = tpl.subtitle_animation;
+          const transSel = document.getElementById('wiz-transition');
+          if (transSel) transSel.value = tpl.transition;
+          const filterSel = document.getElementById('wiz-filter');
+          if (filterSel) filterSel.value = tpl.filter;
+          const bgmSel = document.getElementById('wiz-bgm-track');
+          if (bgmSel) bgmSel.value = tpl.bgm_track;
+          // 高亮字幕样式卡片
+          renderSubtitleStyleGrid('wiz-subtitle-style-grid', _creativePresets.subtitle_styles, tpl.subtitle_preset, (k) => {
+            wizardState.selectedSubtitleStyle = k;
+          });
+          // 启用 BGM
+          document.getElementById('wiz-bgm-enabled').checked = true;
+          document.getElementById('wiz-bgm-group').style.display = 'block';
+        }
+      }
+    } else {
+      toast(result.message || '应用失败', 'error');
+    }
+  } catch (e) {
+    toast(`应用模板失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'check', '应用此模板');
+  }
+}
+
+function wizardSkipTemplate() {
+  wizardState.selectedTemplate = null;
+  toast('已跳过模板，可自定义配置', 'info');
+  wizardNext();
+}
+
+async function wizardAiGenerate() {
+  const topic = document.getElementById('wiz-ai-topic').value.trim();
+  const style = document.getElementById('wiz-ai-style').value;
+  if (!topic) { toast('请输入创作主题', 'error'); return; }
+  // 获取当前选中的爆款模板 ID
+  const activeTpl = document.querySelector('#wiz-template-grid .template-card.active');
+  const templateId = activeTpl ? activeTpl.dataset.tplid || '' : '';
+  const btn = document.getElementById('wiz-ai-generate-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 生成中...';
+  try {
+    const body = { script: topic, action: 'generate', style, topic };
+    if (templateId) body.template_id = templateId;
+    const result = await api('/api/script/process', {
+      method: 'POST',
+      body,
+    });
+    if (result.success) {
+      document.getElementById('wiz-script').value = result.script;
+      updateScriptStats(result.script);
+      // AI 生成成功后切换到"手动输入"标签页，让用户看到生成的文案
+      switchWizardScriptTab('manual');
+      toast(`生成成功${result.mock ? '（Mock 模式）' : ''}`, 'success');
+    } else {
+      toast(`生成失败: ${result.error}`, 'error');
+    }
+  } catch (e) {
+    toast(`生成失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'lightbulb', '生成文案');
+  }
+}
+
+// 加载文案爆款模板库并渲染卡片网格
+async function loadScriptTemplates() {
+  const grid = document.getElementById('wiz-template-grid');
+  if (!grid) return;
+  try {
+    const result = await api('/api/script/templates', { method: 'GET' });
+    if (!result.success || !Array.isArray(result.templates)) return;
+    // 保留首张"自由创作"卡片，在其后追加模板卡片
+    const freeCard = grid.querySelector('.template-card[data-tplid=""]');
+    grid.innerHTML = '';
+    if (freeCard) grid.appendChild(freeCard);
+    result.templates.forEach(tpl => {
+      const card = document.createElement('div');
+      card.className = 'template-card';
+      card.dataset.tplid = tpl.id;
+      card.innerHTML = `
+        <i data-lucide="${tpl.icon || 'file-text'}"></i>
+        <span class="tpl-name">${tpl.name}</span>
+        <span class="tpl-desc">${tpl.desc || ''}</span>
+      `;
+      card.addEventListener('click', () => selectScriptTemplate(card, tpl));
+      grid.appendChild(card);
+    });
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    // 静默失败：模板不可用时仍可用自由创作
+  }
+}
+
+function selectScriptTemplate(card, tpl) {
+  // 切换选中态
+  document.querySelectorAll('#wiz-template-grid .template-card').forEach(c => c.classList.remove('active'));
+  card.classList.add('active');
+  // 显示模板结构提示
+  const hint = document.getElementById('wiz-tpl-hint');
+  if (hint) {
+    hint.style.display = 'block';
+    hint.innerHTML = `<strong>${tpl.name}：</strong>${tpl.structure}`;
+  }
+}
+
+// ============ 封面样式选择与预览 ============
+
+let _coverSelectedStyle = 'deep_blue';
+let _coverPreviewTimer = null;
+
+// 加载封面样式预设列表
+async function loadCoverStyles() {
+  const grid = document.getElementById('cover-style-grid');
+  if (!grid) return;
+  try {
+    const result = await api('/api/cover/styles', { method: 'GET' });
+    if (!result.success || !Array.isArray(result.styles)) return;
+    grid.innerHTML = '';
+    result.styles.forEach(s => {
+      const card = document.createElement('div');
+      card.className = 'cover-style-card' + (s.id === _coverSelectedStyle ? ' active' : '');
+      card.dataset.styleid = s.id;
+      card.innerHTML = `
+        <i data-lucide="${s.icon || 'palette'}"></i>
+        <span class="cs-name">${s.name}</span>
+        <span class="cs-desc">${s.desc || ''}</span>
+      `;
+      card.addEventListener('click', () => selectCoverStyle(card, s));
+      grid.appendChild(card);
+    });
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    // 静默失败
+  }
+}
+
+function selectCoverStyle(card, style) {
+  document.querySelectorAll('#cover-style-grid .cover-style-card').forEach(c => c.classList.remove('active'));
+  card.classList.add('active');
+  _coverSelectedStyle = style.id;
+  // 触发预览（防抖）
+  clearTimeout(_coverPreviewTimer);
+  _coverPreviewTimer = setTimeout(generateCoverPreview, 500);
+}
+
+// 生成封面预览
+async function generateCoverPreview() {
+  const titleInput = document.getElementById('cover-preview-title');
+  const wrapper = document.getElementById('cover-preview-wrapper');
+  const img = document.getElementById('cover-preview-img');
+  const btn = document.getElementById('cover-regenerate-btn');
+  if (!titleInput || !wrapper || !img) return;
+  const title = titleInput.value.trim();
+  if (!title) { wrapper.style.display = 'none'; return; }
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> 生成中...'; }
+  try {
+    const result = await api('/api/cover/preview', {
+      method: 'POST',
+      body: { title, style_id: _coverSelectedStyle },
+    });
+    if (result.success && result.cover_path) {
+      img.src = `/api/files?path=${encodeURIComponent(result.cover_path)}&_t=${Date.now()}`;
+      wrapper.style.display = 'block';
+    }
+  } catch (e) {
+    // 静默失败
+  } finally {
+    if (btn) { btn.disabled = false; if (window.lucide) lucide.createIcons(); btn.innerHTML = '<i data-lucide="refresh-cw"></i> 重新生成'; if (window.lucide) lucide.createIcons(); }
+  }
+}
+
+// 文案提取：分享文本实时解析预览（防抖 300ms）
+let _shareTextParseTimer = null;
+function bindShareTextPreview() {
+  const el = document.getElementById('wiz-ref-url');
+  if (!el) return;
+  el.addEventListener('input', () => {
+    clearTimeout(_shareTextParseTimer);
+    _shareTextParseTimer = setTimeout(previewShareText, 300);
+  });
+}
+
+async function previewShareText() {
+  const inputEl = document.getElementById('wiz-ref-url');
+  const text = inputEl.value.trim();
+  const previewBox = document.getElementById('wiz-extract-preview');
+  const urlEl = document.getElementById('wiz-preview-url');
+  const descEl = document.getElementById('wiz-preview-desc');
+  if (!previewBox) return;
+  if (!text) { previewBox.style.display = 'none'; setFieldError(inputEl, ''); return; }
+  try {
+    const result = await api('/api/script/parse', { method: 'POST', body: { text } });
+    if (result.success && (result.url || result.desc)) {
+      setFieldSuccess(inputEl);
+      urlEl.textContent = result.url || '—';
+      descEl.textContent = result.desc || '—';
+      previewBox.style.display = 'block';
+    } else {
+      previewBox.style.display = 'none';
+    }
+  } catch (e) {
+    // 预览失败静默，不影响主流程
+    previewBox.style.display = 'none';
+  }
+}
+
+async function wizardExtractScript() {
+  const refInput = document.getElementById('wiz-ref-url');
+  const refUrl = refInput.value.trim();
+  if (!refUrl) { setFieldError(refInput, '请输入参考视频链接'); toast('请输入参考视频链接', 'error'); return; }
+  setFieldSuccess(refInput);
+  const btn = document.getElementById('wiz-extract-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 提取中...';
+  try {
+    const result = await api('/api/script/process', {
+      method: 'POST',
+      body: { script: '', action: 'extract', topic: null, style: null, reference_url: refUrl },
+    });
+    if (result.success) {
+      document.getElementById('wiz-script').value = result.script;
+      updateScriptStats(result.script);
+      // 提取成功后自动切换到"手动输入"标签页，让用户看到提取的文案
+      switchWizardScriptTab('manual');
+      if (result.mock) {
+        toast('文案提取成功（Mock 模式：未配置 ASR，返回示例文案。配置 MiMo ASR 可提取真实文案）', 'success');
+      } else if (result.degraded) {
+        toast('已提取文案描述（字幕暂不可用，如需完整文案可直接编辑）', 'info');
+      } else {
+        toast('文案提取成功', 'success');
+      }
+    } else {
+      toast(`提取失败: ${result.error}`, 'error');
+    }
+  } catch (e) {
+    toast(`提取失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'link', '提取文案');
+  }
+}
+
+// 切换 wizard 步骤3 的子标签页（manual/ai/extract）
+function switchWizardScriptTab(tabName) {
+  document.querySelectorAll('[data-wiztab]').forEach(t => {
+    t.classList.toggle('active', t.dataset.wiztab === tabName);
+  });
+  document.querySelectorAll('.sub-page').forEach(p => p.classList.remove('active'));
+  const target = document.getElementById(`wiz-script-${tabName}`);
+  if (target) target.classList.add('active');
+}
+
+// 文案试听：合成并播放文案片段
+let _scriptPreviewAudio = null;
+async function previewScriptTts() {
+  const textarea = document.getElementById('wiz-script');
+  const script = textarea.value.trim();
+  if (!script) { toast('请先输入文案', 'error'); return; }
+  // 优先使用选中文本，否则用前 200 字
+  const selected = textarea.value.substring(textarea.selectionStart, textarea.selectionEnd).trim();
+  const text = selected || script;
+  const voiceId = document.getElementById('wiz-avatar')?.value || 'default';
+  // 采集当前语音设置（向导步骤4的滑块，若存在）
+  const speedEl = document.getElementById('wiz-speed');
+  const volumeEl = document.getElementById('wiz-volume');
+  const pitchEl = document.getElementById('wiz-pitch');
+  const emotionVal = typeof getBtnCardValue === 'function'
+    ? (getBtnCardValue('wiz-emotion-grid') || 'neutral') : 'neutral';
+  const audioBody = { text, voice_id: voiceId };
+  if (speedEl) audioBody.speed = parseFloat(speedEl.value);
+  if (volumeEl) audioBody.volume = parseInt(volumeEl.value);
+  if (pitchEl) audioBody.pitch = parseInt(pitchEl.value);
+  audioBody.emotion = emotionVal;
+  // 复用全局音频控制器
+  if (_scriptPreviewAudio && !_scriptPreviewAudio.paused) {
+    _scriptPreviewAudio.pause();
+    _scriptPreviewAudio = null;
+    setBtnIcon(document.getElementById('wiz-preview-tts-btn'), 'headphones', '试听');
+    return;
+  }
+  const btn = document.getElementById('wiz-preview-tts-btn');
+  btn.disabled = true;
+  setBtnIcon(btn, 'loader', '合成中...');
+  try {
+    const result = await api('/api/preview/tts', {
+      method: 'POST',
+      body: audioBody,
+    });
+    if (result.success && result.audio_path) {
+      const audio = new Audio(`/api/files?path=${encodeURIComponent(result.audio_path)}`);
+      _scriptPreviewAudio = audio;
+      setBtnIcon(btn, 'pause', '停止');
+      audio.addEventListener('ended', () => {
+        _scriptPreviewAudio = null;
+        setBtnIcon(btn, 'headphones', '试听');
+      });
+      audio.addEventListener('error', () => {
+        _scriptPreviewAudio = null;
+        setBtnIcon(btn, 'headphones', '试听');
+        toast('音频播放失败', 'error');
+      });
+      await audio.play();
+      toast(`试听播放中${selected ? '（选中文本）' : '（前' + Math.min(200, script.length) + '字）'}，时长 ${result.duration}s`, 'info');
+    } else {
+      toast(`试听失败: ${result.error}`, 'error');
+    }
+  } catch (e) {
+    toast(`试听失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    if (!_scriptPreviewAudio) setBtnIcon(btn, 'headphones', '试听');
+  }
+}
+
+// 爆款结构分析
+async function analyzeViralScript() {
+  const script = document.getElementById('wiz-script').value.trim();
+  if (!script) { toast('请先输入文案', 'error'); return; }
+  const btn = document.getElementById('wiz-analyze-btn');
+  const panel = document.getElementById('wiz-viral-analysis');
+  const body = document.getElementById('wiz-viral-body');
+  btn.disabled = true;
+  setBtnIcon(btn, 'loader', '分析中...');
+  body.innerHTML = '<div class="viral-loading"><span class="spinner"></span> 正在分析爆款结构...</div>';
+  panel.style.display = 'block';
+  try {
+    const result = await api('/api/script/process', {
+      method: 'POST',
+      body: { script, action: 'analyze' },
+    });
+    if (result.success && result.report) {
+      renderViralReport(result.report, result.mock);
+    } else {
+      body.innerHTML = `<div class="viral-error"><i data-lucide="alert-circle"></i> ${escapeHtml(result.error || '分析失败')}</div>`;
+      lucide.createIcons();
+    }
+  } catch (e) {
+    body.innerHTML = `<div class="viral-error"><i data-lucide="alert-circle"></i> ${escapeHtml(e.message)}</div>`;
+    lucide.createIcons();
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'search-analytics', '爆款分析');
+  }
+}
+
+// 渲染爆款分析报告
+function renderViralReport(report, isMock) {
+  const body = document.getElementById('wiz-viral-body');
+  const score = report.viral_score || 0;
+  const scoreColor = score >= 75 ? '#10b981' : score >= 50 ? '#f59e0b' : '#ef4444';
+  const scoreLabel = score >= 75 ? '爆款潜力高' : score >= 50 ? '有潜力，需优化' : '爆款潜力低';
+
+  let html = '';
+  if (isMock) html += '<div class="viral-mock-hint">（Mock 模式：分析结果为模板，配置 LLM 后获取真实分析）</div>';
+
+  // 爆款分数
+  html += `<div class="viral-score-section">
+    <div class="viral-score-ring" style="--score-color:${scoreColor}">
+      <span class="viral-score-num">${score}</span>
+      <span class="viral-score-label">${scoreLabel}</span>
+    </div>
+    <div class="viral-score-meta">
+      <div class="viral-meta-row"><span class="viral-meta-label">钩子类型</span><span class="viral-meta-value">${escapeHtml(report.hook_type || '—')}</span></div>
+      <div class="viral-meta-row"><span class="viral-meta-label">情绪曲线</span><span class="viral-meta-value">${escapeHtml(report.emotion_curve || '—')}</span></div>
+    </div>
+  </div>`;
+
+  // 钩子分析
+  if (report.hook_analysis) {
+    html += `<div class="viral-section"><div class="viral-section-title"><i data-lucide="anchor"></i> 钩子分析</div><p class="viral-section-text">${escapeHtml(report.hook_analysis)}</p></div>`;
+  }
+
+  // 结构拆解
+  if (report.structure && report.structure.length > 0) {
+    html += '<div class="viral-section"><div class="viral-section-title"><i data-lucide="layers"></i> 结构拆解</div><div class="viral-structure-list">';
+    report.structure.forEach(s => {
+      html += `<div class="viral-structure-item">
+        <span class="viral-structure-tag">${escapeHtml(s.part || '')}</span>
+        <span class="viral-structure-content">${escapeHtml(s.content || '')}</span>
+        <span class="viral-structure-effect">${escapeHtml(s.effect || '')}</span>
+      </div>`;
+    });
+    html += '</div></div>';
+  }
+
+  // 亮点 & 不足
+  const highlights = report.highlights || [];
+  const weaknesses = report.weaknesses || [];
+  if (highlights.length || weaknesses.length) {
+    html += '<div class="viral-section"><div class="viral-section-title"><i data-lucide="scale"></i> 亮点与不足</div><div class="viral-sw-grid">';
+    if (highlights.length) {
+      html += '<div class="viral-sw-col viral-highlights"><div class="viral-sw-head">亮点</div>';
+      highlights.forEach(h => html += `<div class="viral-sw-item"><i data-lucide="check-circle"></i> ${escapeHtml(h)}</div>`);
+      html += '</div>';
+    }
+    if (weaknesses.length) {
+      html += '<div class="viral-sw-col viral-weaknesses"><div class="viral-sw-head">不足</div>';
+      weaknesses.forEach(w => html += `<div class="viral-sw-item"><i data-lucide="x-circle"></i> ${escapeHtml(w)}</div>`);
+      html += '</div>';
+    }
+    html += '</div></div>';
+  }
+
+  // 改进建议
+  if (report.improvement) {
+    html += `<div class="viral-section"><div class="viral-section-title"><i data-lucide="lightbulb"></i> 改进建议</div><p class="viral-section-text">${escapeHtml(report.improvement)}</p></div>`;
+  }
+
+  // 仿写方向 + 一键仿写按钮
+  if (report.rewrite_direction) {
+    html += `<div class="viral-rewrite-section">
+      <div class="viral-section-title"><i data-lucide="refresh-cw"></i> 仿写方向</div>
+      <p class="viral-section-text">${escapeHtml(report.rewrite_direction)}</p>
+      <button class="btn btn-primary btn-sm" id="wiz-viral-rewrite" type="button"><i data-lucide="wand-2"></i> 基于分析一键仿写</button>
+    </div>`;
+  }
+
+  body.innerHTML = html;
+  lucide.createIcons();
+
+  // 绑定一键仿写
+  const rewriteBtn = document.getElementById('wiz-viral-rewrite');
+  if (rewriteBtn) {
+    rewriteBtn.addEventListener('click', async () => {
+      rewriteBtn.disabled = true;
+      rewriteBtn.innerHTML = '<span class="spinner"></span> 仿写中...';
+      const script = document.getElementById('wiz-script').value.trim();
+      try {
+        const result = await api('/api/script/process', {
+          method: 'POST',
+          body: { script, action: 'rewrite' },
+        });
+        if (result.success) {
+          document.getElementById('wiz-script').value = result.script;
+          updateScriptStats(result.script);
+          document.getElementById('wiz-viral-analysis').style.display = 'none';
+          toast('仿写完成，已替换文案', 'success');
+        } else {
+          toast(`仿写失败: ${result.error}`, 'error');
+        }
+      } catch (e) {
+        toast(`仿写失败: ${e.message}`, 'error');
+      } finally {
+        rewriteBtn.disabled = false;
+        rewriteBtn.innerHTML = '<i data-lucide="wand-2"></i> 基于分析一键仿写';
+        lucide.createIcons();
+      }
+    });
+  }
+}
+
+async function wizardScriptProcess() {
+  const script = document.getElementById('wiz-script').value.trim();
+  const action = wizardState.wizScriptAction;
+  const style = action === 'style' ? document.getElementById('wiz-process-style').value : null;
+  if (!script) { toast('请先输入文案', 'error'); return; }
+  const btn = document.getElementById('wiz-script-process-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> AI 处理中...';
+  try {
+    const result = await api('/api/script/process', {
+      method: 'POST',
+      body: { script, action, style },
+    });
+    if (result.success) {
+      document.getElementById('wiz-script').value = result.script;
+      updateScriptStats(result.script);
+      // AI 处理成功后切换到"手动输入"标签页，让用户看到处理结果
+      switchWizardScriptTab('manual');
+      toast(`处理成功${result.mock ? '（Mock 模式）' : ''}`, 'success');
+    } else {
+      toast(`处理失败: ${result.error}`, 'error');
+    }
+  } catch (e) {
+    toast(`处理失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'play', '执行 AI 处理');
+  }
+}
+
+function renderWizardSummary() {
+  const container = document.getElementById('wiz-summary');
+  if (!container) return;
+  const scene = collectWizardScene();
+  const audio = collectWizardAudioWithBgm();
+  const subtitle = collectWizardSubtitle();
+  const effects = collectWizardEffects();
+  const script = document.getElementById('wiz-script').value;
+  const avatar = document.getElementById('wiz-avatar').value;
+  const voice = document.getElementById('wiz-voice').value;
+  const tplLabel = wizardState.selectedTemplate && _templatesCache
+    ? (_templatesCache[wizardState.selectedTemplate]?.label || '—') : '未使用';
+
+  container.innerHTML = `
+    <div class="summary-card">
+      <div class="summary-card-title"><i data-lucide="newspaper"></i> 模板</div>
+      <div class="summary-card-row"><span class="key">模板</span><span class="val">${tplLabel}</span></div>
+    </div>
+    <div class="summary-card">
+      <div class="summary-card-title"><i data-lucide="user-round"></i> 数字人形象</div>
+      <div class="summary-card-row"><span class="key">形象</span><span class="val">${avatar}</span></div>
+      <div class="summary-card-row"><span class="key">姿态</span><span class="val">${scene.pose}</span></div>
+      <div class="summary-card-row"><span class="key">位置</span><span class="val">${scene.position}</span></div>
+      <div class="summary-card-row"><span class="key">大小</span><span class="val">${scene.scale}</span></div>
+      <div class="summary-card-row"><span class="key">背景</span><span class="val">${scene.background_type}</span></div>
+    </div>
+    <div class="summary-card">
+      <div class="summary-card-title"><i data-lucide="pen-line"></i> 文案</div>
+      <div class="summary-card-row"><span class="key">字数</span><span class="val">${script.length} 字</span></div>
+      <div class="summary-card-row"><span class="key">预览</span><span class="val">${script.substring(0, 40)}${script.length > 40 ? '...' : ''}</span></div>
+    </div>
+    <div class="summary-card">
+      <div class="summary-card-title"><i data-lucide="mic"></i> 声音</div>
+      <div class="summary-card-row"><span class="key">音色</span><span class="val">${voice}</span></div>
+      <div class="summary-card-row"><span class="key">语速</span><span class="val">${audio.speed}</span></div>
+      <div class="summary-card-row"><span class="key">音量</span><span class="val">${audio.volume}</span></div>
+      <div class="summary-card-row"><span class="key">情感</span><span class="val">${audio.emotion}</span></div>
+    </div>
+    <div class="summary-card">
+      <div class="summary-card-title"><i data-lucide="message-square"></i> 字幕</div>
+      <div class="summary-card-row"><span class="key">预设</span><span class="val">${subtitle.preset}</span></div>
+      <div class="summary-card-row"><span class="key">动画</span><span class="val">${subtitle.animation}</span></div>
+      <div class="summary-card-row"><span class="key">位置</span><span class="val">${subtitle.position}</span></div>
+      <div class="summary-card-row"><span class="key">双行</span><span class="val">${subtitle.dual_line ? '是' : '否'}</span></div>
+      <div class="summary-card-row"><span class="key">卡拉OK</span><span class="val">${subtitle.karaoke ? '是' : '否'}</span></div>
+    </div>
+    <div class="summary-card">
+      <div class="summary-card-title"><i data-lucide="music"></i> BGM</div>
+      <div class="summary-card-row"><span class="key">启用</span><span class="val">${audio.bgm.enabled ? '是' : '否'}</span></div>
+      <div class="summary-card-row"><span class="key">曲目</span><span class="val">${audio.bgm.track}</span></div>
+      <div class="summary-card-row"><span class="key">音量</span><span class="val">${audio.bgm.volume}</span></div>
+    </div>
+    <div class="summary-card">
+      <div class="summary-card-title"><i data-lucide="film"></i> 效果</div>
+      <div class="summary-card-row"><span class="key">转场</span><span class="val">${effects.transition}</span></div>
+      <div class="summary-card-row"><span class="key">滤镜</span><span class="val">${effects.filter}</span></div>
+      <div class="summary-card-row"><span class="key">水印</span><span class="val">${effects.watermark.enabled ? '是' : '否'}</span></div>
+    </div>
+  `;
+  if (window.lucide) lucide.createIcons();
+}
+
+// ========== 异步任务轮询（实时进度） ==========
+
+let _progressTimerId = null;
+
+async function pollGenerateJob(payload) {
+  // 1. 异步提交任务，立即获得 job_id
+  const submitResp = await api('/api/generate/async', { method: 'POST', body: payload });
+  const jobId = submitResp.job_id;
+  if (!jobId) throw new Error('任务提交失败：未返回 job_id');
+
+  // 2. 启动已用时计时器
+  if (_progressTimerId) clearInterval(_progressTimerId);
+  _progressTimerId = setInterval(() => {
+    const elapsed = Math.floor((Date.now() - _progressStartTime) / 1000);
+    const etaEl = document.getElementById('progress-eta');
+    if (etaEl && !etaEl.textContent.includes('已完成') && !etaEl.textContent.includes('失败')) {
+      etaEl.textContent = `已用时 ${elapsed} 秒 · 正在生成...`;
+    }
+  }, 1000);
+
+  // 3. 轮询任务状态
+  const wizPipeline = document.getElementById('wiz-pipeline');
+  const maxWait = 3600000; // 最长等待 60 分钟（CPU 模式下 wav2lip 数字人合成可能耗时 20-30 分钟）
+  const pollInterval = 1500;
+  const t0 = Date.now();
+
+  while (true) {
+    if (Date.now() - t0 > maxWait) {
+      throw new Error('生成超时（超过 60 分钟），可能是数字人合成在 CPU 模式下耗时过长，建议减少文案长度或使用 GPU 服务器');
+    }
+    await new Promise(r => setTimeout(r, pollInterval));
+
+    let job;
+    try {
+      job = await api(`/api/jobs/${jobId}`);
+    } catch (e) {
+      // 轮询失败不中断，继续重试
+      continue;
+    }
+
+    // 构建 stepsState
+    const stepsState = {};
+    let runningStep = null;
+    if (job.steps && Array.isArray(job.steps)) {
+      for (const s of job.steps) {
+        stepsState[s.step] = s.status;
+        if (s.status === 'running') runningStep = s.step;
+      }
+    }
+
+    // 更新向导页内 pipeline
+    if (wizPipeline) {
+      wizPipeline.innerHTML = STEP_ORDER.map(step => {
+        const info = STEP_INFO[step];
+        const status = stepsState[step] || 'pending';
+        const icons = { pending: '○', running: '⟳', success: '✓', failed: '✕', skipped: '−' };
+        const statusText = { pending: '等待中', running: '执行中...', success: '已完成', failed: '失败', skipped: '已跳过' };
+        return `<div class="pipeline-step ${status}"><div class="step-icon">${icons[status] || '○'}</div><div class="step-info"><div class="step-name">${info.icon} ${info.name}</div><div class="step-status">${statusText[status] || status}</div></div></div>`;
+      }).join('');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    // 更新模态框进度
+    updateProgressModal(stepsState, job);
+
+    // 检查是否完成
+    if (job.status === 'success' || job.status === 'failed') {
+      if (_progressTimerId) { clearInterval(_progressTimerId); _progressTimerId = null; }
+      const output = job.output || {};
+      const result = {
+        success: job.status === 'success',
+        status: job.status,
+        job_id: jobId,
+        error: job.error,
+        output,
+        video_path: output.final_video,
+        title: output.title,
+        script_text: output.script_text,
+        stages: job.steps,
+        steps: stepsState,
+      };
+      if (job.status === 'failed') {
+        throw new Error(job.error || '生成失败，请检查配置后重试');
+      }
+      return result;
+    }
+  }
+}
+
+async function wizardGenerate() {
+  const script = document.getElementById('wiz-script').value.trim();
+  const refUrl = document.getElementById('wiz-ref-url').value.trim();
+  if (!script && !refUrl) {
+    toast('请先在步骤3输入文案', 'error');
+    wizardGoToStep(3);
+    return;
+  }
+  const avatar = document.getElementById('wiz-avatar').value;
+  const voice = document.getElementById('wiz-voice').value;
+  const platform = document.getElementById('wiz-platform').value;
+  const autoPublish = document.getElementById('wiz-auto-publish').checked;
+
+  const btn = document.getElementById('wiz-generate-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 生成中...';
+
+  // 渲染初始进度（向导页内）
+  const wizPipeline = document.getElementById('wiz-pipeline');
+  if (wizPipeline) wizPipeline.innerHTML = STEP_ORDER.map(step => {
+    const info = STEP_INFO[step];
+    return `<div class="pipeline-step pending"><div class="step-icon">○</div><div class="step-info"><div class="step-name">${info.icon} ${info.name}</div><div class="step-status">等待中</div></div></div>`;
+  }).join('');
+  if (window.lucide) lucide.createIcons();
+
+  // 显示进度模态框
+  showProgressModal();
+
+  try {
+    // 先保存所有配置
+    await Promise.all([
+      api('/api/settings/scene', { method: 'PUT', body: { section: 'scene', data: collectWizardScene() } }).catch(() => {}),
+      api('/api/settings/audio', { method: 'PUT', body: { section: 'audio', data: collectWizardAudioWithBgm() } }).catch(() => {}),
+      api('/api/settings/subtitle', { method: 'PUT', body: { section: 'subtitle', data: collectWizardSubtitle() } }).catch(() => {}),
+      api('/api/settings/effects', { method: 'PUT', body: { section: 'effects', data: collectWizardEffects() } }).catch(() => {}),
+    ]);
+
+    const result = await pollGenerateJob({
+      script, reference_video_url: refUrl || null,
+      avatar_id: avatar, voice_id: voice,
+      script_mode: 'polish', platform, auto_publish: autoPublish,
+    });
+
+    // 展示结果（向导页内）
+    const output = result.output || {};
+    const videoPath = output.final_video || result.video_path;
+    const title = output.title || result.title || '';
+    const scriptText = output.script_text || result.script_text || '';
+    const videoEl = document.getElementById('wiz-result-video');
+    if (videoPath) {
+      videoEl.innerHTML = `<video src="/api/files?path=${encodeURIComponent(videoPath)}" controls autoplay></video>`;
+    } else {
+      videoEl.innerHTML = '<div class="result-video-placeholder">视频未生成</div>';
+    }
+    document.getElementById('wiz-result-title').textContent = title || '—';
+    document.getElementById('wiz-result-script').textContent = scriptText || '—';
+
+    toast(result.success ? '视频生成成功！' : '生成未完全成功', result.success ? 'success' : 'error');
+  } catch (e) {
+    // 友好化错误提示
+    let errMsg = e.message || '未知错误';
+    if (errMsg.includes('Gateway') || errMsg.includes('502') || errMsg.includes('503') || errMsg.includes('504')) {
+      errMsg = 'AI 服务暂时不可用（网关错误），请稍后重试。可能是 LLM/TTS API 限流或服务端临时故障。';
+    } else if (errMsg.includes('timeout') || errMsg.includes('Timeout')) {
+      errMsg = '请求超时，请检查网络或稍后重试。';
+    } else if (errMsg.includes('Failed to fetch') || errMsg.includes('NetworkError')) {
+      errMsg = '网络连接失败，请检查服务器是否运行。';
+    }
+    toast(`生成失败: ${errMsg}`, 'error');
+    console.error(e);
+    // 模态框显示错误
+    finishProgressModalError(errMsg);
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'rocket', '开始生成视频');
+  }
+}
+
+// ========== 进度模态框 ==========
+
+let _progressStartTime = 0;
+
+function showProgressModal() {
+  const modal = document.getElementById('progress-modal');
+  if (!modal) return;
+  _progressStartTime = Date.now();
+  modal.style.display = 'flex';
+  document.getElementById('progress-modal-title').textContent = '正在生成视频...';
+  document.getElementById('progress-modal-close').style.display = 'none';
+  document.getElementById('progress-modal-result').style.display = 'none';
+  document.getElementById('progress-bar-fill').style.width = '0%';
+  document.getElementById('progress-percent').textContent = '0%';
+  document.getElementById('progress-eta').textContent = '预估剩余时间 计算中...';
+  // 渲染 9 个阶段
+  const stagesEl = document.getElementById('progress-stages');
+  stagesEl.innerHTML = STEP_ORDER.map(step => {
+    const info = STEP_INFO[step];
+    return `
+      <div class="progress-stage pending" data-step="${step}">
+        <div class="progress-stage-icon">○</div>
+        <div class="progress-stage-name">${info.icon} ${info.name}</div>
+        <div class="progress-stage-status">等待中</div>
+      </div>
+    `;
+  }).join('');
+}
+
+function updateProgressModal(stepsState, result) {
+  const stagesEl = document.getElementById('progress-stages');
+  if (!stagesEl) return;
+  const icons = { pending: '○', running: '⟳', success: '✓', failed: '✕', skipped: '−' };
+  const statusText = { pending: '等待中', running: '执行中', success: '已完成', failed: '失败', skipped: '已跳过' };
+  let completed = 0;
+  let failed = 0;
+  stagesEl.querySelectorAll('.progress-stage').forEach(stage => {
+    const step = stage.dataset.step;
+    const status = stepsState[step] || 'pending';
+    stage.className = `progress-stage ${status}`;
+    stage.querySelector('.progress-stage-icon').textContent = icons[status] || '○';
+    stage.querySelector('.progress-stage-status').textContent = statusText[status] || status;
+    if (status === 'success' || status === 'skipped') completed++;
+    if (status === 'failed') failed++;
+  });
+  // 进度百分比
+  const percent = Math.round((completed / STEP_ORDER.length) * 100);
+  document.getElementById('progress-bar-fill').style.width = percent + '%';
+  document.getElementById('progress-percent').textContent = percent + '%';
+  // 预估剩余时间
+  const elapsed = (Date.now() - _progressStartTime) / 1000;
+  if (completed > 0 && completed < STEP_ORDER.length) {
+    const avgPerStep = elapsed / completed;
+    const remaining = Math.round(avgPerStep * (STEP_ORDER.length - completed));
+    document.getElementById('progress-eta').textContent = `预估剩余时间 ${remaining} 秒`;
+  } else if (completed >= STEP_ORDER.length) {
+    document.getElementById('progress-eta').textContent = `已完成 · 用时 ${elapsed.toFixed(1)} 秒`;
+  }
+  // 完成或失败时显示结果
+  const isDone = result && (result.success || result.status === 'success' || result.status === 'failed' || failed > 0 || completed >= STEP_ORDER.length);
+  if (isDone) {
+    finishProgressModal(result, failed > 0 || result.status === 'failed');
+  }
+}
+
+function finishProgressModal(result, hasFailed) {
+  document.getElementById('progress-modal-title').textContent = hasFailed ? '生成未完全成功' : '视频生成成功！';
+  document.getElementById('progress-modal-close').style.display = 'flex';
+  const resultEl = document.getElementById('progress-modal-result');
+  const output = result.output || {};
+  const videoPath = output.final_video;
+  const title = output.title || '';
+  if (videoPath) {
+    resultEl.innerHTML = `
+      <div class="progress-modal-result-title">${escapeHtml(title)}</div>
+      <video src="/api/files?path=${encodeURIComponent(videoPath)}" controls autoplay></video>
+      <div class="progress-modal-result-actions">
+        <a class="btn btn-primary" href="/api/files?path=${encodeURIComponent(videoPath)}" target="_blank" download><i data-lucide="download"></i> 下载视频</a>
+        <button class="btn btn-secondary" type="button" onclick="closeProgressModal()"><i data-lucide="refresh-cw"></i> 再做一个</button>
+      </div>
+    `;
+  } else {
+    resultEl.innerHTML = `
+      <div class="progress-modal-result-title">视频未生成</div>
+      <div class="progress-modal-result-actions">
+        <button class="btn btn-secondary" type="button" onclick="closeProgressModal()"><i data-lucide="refresh-cw"></i> 再做一个</button>
+      </div>
+    `;
+  }
+  resultEl.style.display = 'block';
+  if (window.lucide) lucide.createIcons();
+}
+
+function finishProgressModalError(message) {
+  document.getElementById('progress-modal-title').textContent = '生成失败';
+  document.getElementById('progress-modal-close').style.display = 'flex';
+  const resultEl = document.getElementById('progress-modal-result');
+  resultEl.innerHTML = `
+    <div class="progress-modal-result-title" style="color:var(--color-error)"><i data-lucide="x-circle"></i> ${escapeHtml(message)}</div>
+    <div class="progress-modal-result-actions">
+      <button class="btn btn-secondary" type="button" onclick="closeProgressModal()">关闭</button>
+    </div>
+  `;
+  resultEl.style.display = 'block';
+  if (window.lucide) lucide.createIcons();
+}
+
+function closeProgressModal() {
+  const modal = document.getElementById('progress-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+// ========== 模板中心页面 ==========
+
+async function loadTemplatesCenter() {
+  try {
+    const grid = document.getElementById('templates-grid');
+    if (!grid) return;
+    showSkeletonCards(grid, 6);
+    const [templates] = await Promise.all([ensureTemplates(), ensureCreativePresets()]);
+    grid.innerHTML = Object.entries(templates).map(([key, tpl]) => `
+      <div class="template-card" data-key="${key}">
+        <div class="template-card-icon">${tpl.icon}</div>
+        <div class="template-card-label">${tpl.label}</div>
+        <div class="template-card-desc">${tpl.description}</div>
+        <div class="template-card-tags">
+          ${tplTagLabels(tpl).map(t => `<span class="template-card-tag">${t}</span>`).join('')}
+        </div>
+        <div class="template-card-actions">
+          <button class="btn btn-primary btn-sm btn-block" onclick="applyTemplateFromCenter('${key}')">应用模板</button>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {
+    toast(`加载模板失败: ${e.message}`, 'error');
+  }
+}
+
+async function applyTemplateFromCenter(templateId) {
+  try {
+    const result = await api('/api/templates/apply', {
+      method: 'POST',
+      body: { template_id: templateId },
+    });
+    if (result.success) {
+      toast(result.message || '模板应用成功，即将进入创作向导', 'success');
+      // 自动跳转到创作向导（对标万兴播爆"选模板→自动进入创作"）
+      wizardState.selectedTemplate = templateId;
+      navigate('wizard');
+    } else {
+      toast(result.message || '应用失败', 'error');
+    }
+  } catch (e) {
+    toast(`应用模板失败: ${e.message}`, 'error');
+  }
+}
+
+// ========== 场景化模板中心（对标腾讯智影/万兴播爆） ==========
+
+const sceneState = {
+  templates: {},        // 场景模板列表
+  currentTemplate: null, // 当前选中的模板详情
+  placeholders: {},     // 占位符输入值
+};
+
+// 加载场景模板列表
+async function loadSceneTemplates() {
+  try {
+    const grid = document.getElementById('scene-templates-grid');
+    if (!grid) return;
+    showSkeletonCards(grid, 6);
+    const resp = await fetch('/api/scene/templates');
+    const data = await resp.json();
+    sceneState.templates = data.templates || {};
+    if (Object.keys(sceneState.templates).length === 0) {
+      grid.innerHTML = '<div style="color:var(--text-muted);padding:20px;text-align:center">暂无场景模板</div>';
+      return;
+    }
+    grid.innerHTML = Object.entries(sceneState.templates).map(([tid, tpl]) => {
+      const styleTags = [];
+      if (tpl.style) {
+        if (tpl.style.subtitle_preset) styleTags.push(`字幕:${tpl.style.subtitle_preset}`);
+        if (tpl.style.bgm_track) styleTags.push(`BGM:${tpl.style.bgm_track}`);
+        if (tpl.style.filter && tpl.style.filter !== 'none') styleTags.push(`滤镜:${tpl.style.filter}`);
+        if (tpl.style.transition && tpl.style.transition !== 'none') styleTags.push(`转场:${tpl.style.transition}`);
+        if (tpl.style.emotion) styleTags.push(`情感:${tpl.style.emotion}`);
+      }
+      return `
+        <div class="scene-template-card" onclick="openSceneModal('${tid}')">
+          <div class="scene-icon">${tpl.icon || '<i data-lucide="clipboard-list"></i>'}</div>
+          <div class="scene-label">${tpl.label}</div>
+          <div class="scene-category">${tpl.category || '其他'}</div>
+          <div class="scene-desc">${tpl.description || ''}</div>
+          <div class="scene-style-tags">
+            ${styleTags.map(t => `<span class="scene-style-tag">${t}</span>`).join('')}
+          </div>
+        </div>
+      `;
+    }).join('');
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    toast(`加载场景模板失败: ${e.message}`, 'error');
+  }
+}
+
+// 打开场景模板弹窗（加载详情+占位符输入）
+async function openSceneModal(templateId) {
+  try {
+    const resp = await fetch(`/api/scene/templates/${templateId}`);
+    const data = await resp.json();
+    if (!data.success) {
+      toast(data.error || '加载模板失败', 'error');
+      return;
+    }
+    sceneState.currentTemplate = data.template;
+    sceneState.currentTemplate.id = templateId;
+    sceneState.placeholders = {};
+    const tpl = data.template;
+    document.getElementById('scene-modal-title').innerHTML = `${tpl.icon || '<i data-lucide="clipboard-list"></i>'} ${tpl.label} - 场景创作`;
+    // 渲染占位符输入表单
+    const body = document.getElementById('scene-modal-body');
+    const placeholders = tpl.placeholders || {};
+    let html = `
+      <div style="margin-bottom:16px;padding:12px;background:rgba(16,185,129,0.08);border-left:3px solid #10b981;border-radius:4px;font-size:12px;color:var(--text-secondary);line-height:1.5">
+        <strong><i data-lucide="pen-line"></i> 文案骨架：</strong>填入下方关键词，系统将自动生成完整口播文案。每个字段都有示例提示，照着填即可。
+      </div>
+    `;
+    Object.entries(placeholders).forEach(([key, hint]) => {
+      html += `
+        <div class="placeholder-input-group">
+          <label>${key} <span class="placeholder-hint">· ${hint}</span></label>
+          <input type="text" id="ph-${key}" placeholder="${hint}" oninput="sceneState.placeholders['${key}']=this.value">
+        </div>
+      `;
+    });
+    html += `<div id="scene-script-preview" style="display:none"><div style="font-size:12px;font-weight:600;margin-top:12px;margin-bottom:6px;display:flex;align-items:center;gap:4px"><i data-lucide="file-text"></i> 生成文案预览</div><div class="scene-preview-script" id="scene-preview-content"></div></div>`;
+    body.innerHTML = html;
+    if (window.lucide) lucide.createIcons();
+    document.getElementById('scene-modal').style.display = '';
+  } catch (e) {
+    toast(`打开模板失败: ${e.message}`, 'error');
+  }
+}
+
+function closeSceneModal() {
+  document.getElementById('scene-modal').style.display = 'none';
+  sceneState.currentTemplate = null;
+  sceneState.placeholders = {};
+}
+
+// 生成文案（填充占位符）
+async function generateSceneScript() {
+  if (!sceneState.currentTemplate) return;
+  const tid = sceneState.currentTemplate.id;
+  const values = { ...sceneState.placeholders };
+  // 也从 DOM 读取（防止 oninput 未触发）
+  Object.keys(sceneState.currentTemplate.placeholders || {}).forEach(key => {
+    const el = document.getElementById(`ph-${key}`);
+    if (el && el.value) values[key] = el.value;
+  });
+  const unfilled = Object.keys(sceneState.currentTemplate.placeholders || {}).filter(k => !values[k]);
+  if (unfilled.length > 0) {
+    toast(`请填写: ${unfilled.join(', ')}`, 'error');
+    return;
+  }
+  try {
+    const btn = document.getElementById('scene-generate-btn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span> 生成中...';
+    const resp = await fetch('/api/scene/fill-script', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ template_id: tid, values }),
+    });
+    const data = await resp.json();
+    if (data.success) {
+      document.getElementById('scene-script-preview').style.display = '';
+      document.getElementById('scene-preview-content').textContent = data.script;
+      // 存储生成的文案供后续使用
+      sceneState.generatedScript = data.script;
+      toast('文案生成成功！可复制使用或一键应用样式后去生成视频', 'success');
+    } else {
+      toast(data.error || '生成失败', 'error');
+    }
+  } catch (e) {
+    toast(`生成失败: ${e.message}`, 'error');
+  } finally {
+    const btn = document.getElementById('scene-generate-btn');
+    btn.disabled = false;
+    btn.innerHTML = '<i data-lucide="sparkles"></i> 生成文案';
+    if (window.lucide) lucide.createIcons();
+  }
+}
+
+// 一键应用场景样式（字幕/BGM/滤镜/转场/情感/语速）
+async function applySceneStyle() {
+  if (!sceneState.currentTemplate) return;
+  const tid = sceneState.currentTemplate.id;
+  try {
+    const btn = document.getElementById('scene-apply-style-btn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span> 应用中...';
+    const resp = await fetch('/api/scene/apply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ template_id: tid }),
+    });
+    const data = await resp.json();
+    if (data.success) {
+      toast(`样式应用成功！已设置: ${data.applied_sections.join(', ')}`, 'success');
+      // 关闭弹窗，自动跳转到创作向导并预填文案（对标万兴播爆"一键创作"无缝流程）
+      closeSceneModal();
+      wizardState.sceneScript = sceneState.generatedScript || '';
+      navigate('wizard');
+      // 向导加载后预填文案到步骤3
+      setTimeout(() => {
+        const wizScript = document.getElementById('wiz-script');
+        if (wizScript && sceneState.generatedScript) {
+          wizScript.value = sceneState.generatedScript;
+          updateScriptStats(sceneState.generatedScript);
+          // 自动跳到步骤3（文案输入）
+          wizardGoToStep(3);
+          toast('已自动填入场景文案，可直接进入下一步', 'success');
+        }
+      }, 800);
+    } else {
+      toast(data.error || '应用失败', 'error');
+    }
+  } catch (e) {
+    toast(`应用失败: ${e.message}`, 'error');
+  } finally {
+    const btn = document.getElementById('scene-apply-style-btn');
+    btn.disabled = false;
+    btn.innerHTML = '<i data-lucide="wand-2"></i> 一键应用样式';
+    if (window.lucide) lucide.createIcons();
+  }
+}
+
+// 加载预制形象库
+async function loadPresetAvatars() {
+  try {
+    const grid = document.getElementById('preset-avatars-grid');
+    if (!grid) return;
+    showSkeletonCards(grid, 6);
+    const resp = await fetch('/api/presets/avatars');
+    const data = await resp.json();
+    const avatars = data.avatars || {};
+    if (Object.keys(avatars).length === 0) {
+      grid.innerHTML = '<div style="color:var(--text-muted);padding:20px;text-align:center">暂无预制形象</div>';
+      return;
+    }
+    grid.innerHTML = Object.entries(avatars).map(([aid, info]) => {
+      const scenes = (info.recommended_scenes || []).slice(0, 3).join('、');
+      return `
+        <div class="preset-avatar-card">
+          <img src="/api/presets/avatars/${aid}/image" alt="${info.label}" onerror="this.style.display='none';this.nextElementSibling.style.display=''">
+          <div class="preset-avatar-icon" style="display:none">${info.icon || '<i data-lucide="user-round"></i>'}</div>
+          <div class="preset-avatar-name">${info.label}</div>
+          <div class="preset-avatar-desc">${info.description || ''}</div>
+          <div class="preset-avatar-scenes">适合: ${scenes}</div>
+          <button class="btn btn-sm btn-primary btn-block" onclick="usePresetAvatar('${aid}', '${info.recommended_voice || ''}', '${info.recommended_emotion || ''}')">使用此形象</button>
+          <button class="btn btn-sm btn-secondary btn-block" style="margin-top:6px" onclick="usePresetAvatarWithFace('${aid}', '${info.recommended_voice || ''}', '${info.recommended_emotion || ''}')"><i data-lucide="user-round-plus"></i> 换成我的真人形象</button>
+        </div>
+      `;
+    }).join('');
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    toast(`加载预制形象失败: ${e.message}`, 'error');
+  }
+}
+
+// 应用形象选择的公共尾部：设置推荐音色 → 跳转向导并预选该形象
+async function applyPresetSelection(targetAvatarId, voice, emotion) {
+  // 1. 设置推荐音色（GET 返回裸 section dict；PUT 要求 {section,data} 包裹）
+  if (voice) {
+    const resp = await fetch('/api/settings/tts');
+    const ttsData = (await resp.json()) || {};
+    ttsData.default_voice = voice;
+    if (emotion) ttsData.emotion = emotion;
+    const putResp = await fetch('/api/settings/tts', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section: 'tts', data: ttsData }),
+    });
+    if (!putResp.ok) throw new Error(`推荐音色设置失败 (HTTP ${putResp.status})`);
+  }
+
+  // 2. 跳转到创作向导并预选该形象
+  wizardState.presetAvatarId = targetAvatarId;
+  navigate('wizard');
+  // 向导数据加载后刷新形象列表并预选
+  setTimeout(async () => {
+    try {
+      const avatars = await api('/api/avatars').catch(() => []);
+      if (avatars && avatars.length) {
+        renderWizardAvatarGrid(avatars);
+      }
+      const avatarInput = document.getElementById('wiz-avatar');
+      if (avatarInput && targetAvatarId !== 'default') {
+        avatarInput.value = targetAvatarId;
+        document.querySelectorAll('#wiz-avatar-grid .avatar-card').forEach(c => {
+          c.classList.toggle('selected', c.dataset.id === targetAvatarId);
+        });
+      }
+    } catch (e) { /* 忽略刷新失败 */ }
+  }, 600);
+
+  toast(`已使用该形象${voice ? '（音色: ' + voice + (emotion ? ' / 情感: ' + emotion : '') + '）' : ''}，即将进入创作向导`, 'success');
+}
+
+// 使用预制形象（注册形象+设置推荐音色+情感，并跳转向导预选）
+async function usePresetAvatar(avatarId, voice, emotion) {
+  try {
+    // 注册预制形象为用户形象（对标万兴播爆"一键使用模板形象"）
+    let targetAvatarId = 'default';
+    const regResp = await fetch(`/api/presets/avatars/${encodeURIComponent(avatarId)}/register`, { method: 'POST' });
+    const regData = await regResp.json();
+    if (regData.success) {
+      targetAvatarId = regData.avatar_id;
+    }
+    await applyPresetSelection(targetAvatarId, voice, emotion);
+  } catch (e) {
+    toast(`设置失败: ${e.message}`, 'error');
+  }
+}
+
+// 用自己的照片/出镜视频顶替预制形象（注册为 my_{id}，沿用该模板的推荐音色与情感）
+let _presetFaceTarget = null;
+
+function usePresetAvatarWithFace(avatarId, voice, emotion) {
+  _presetFaceTarget = { avatarId, voice, emotion };
+  let input = document.getElementById('preset-face-file');
+  if (!input) {
+    input = document.createElement('input');
+    input.type = 'file';
+    input.id = 'preset-face-file';
+    input.accept = '.jpg,.jpeg,.png,.mp4,.mov';
+    input.style.display = 'none';
+    document.body.appendChild(input);
+    input.addEventListener('change', handlePresetFaceUpload);
+  }
+  input.value = '';
+  input.click();
+}
+
+async function handlePresetFaceUpload(e) {
+  const file = e.target.files[0];
+  const target = _presetFaceTarget;
+  if (!file || !target) return;
+  const isVideo = /\.(mp4|mov)$/i.test(file.name);
+  const targetAvatarId = `my_${target.avatarId}`;
+  const formData = new FormData();
+  formData.append('avatar_id', targetAvatarId);
+  formData.append('file', file);
+  toast(`正在上传${isVideo ? '出镜视频' : '照片'}并注册形象...`, 'info');
+  try {
+    const resp = await fetch('/api/avatars/register', { method: 'POST', body: formData });
+    const result = await resp.json();
+    if (!result.success) throw new Error(result.error || '注册失败');
+    await applyPresetSelection(targetAvatarId, target.voice, target.emotion);
+  } catch (err) {
+    toast(`真人形象注册失败: ${err.message}`, 'error');
+  } finally {
+    _presetFaceTarget = null;
+  }
+}
+
+// 加载预制音色库
+async function loadPresetVoices() {
+  try {
+    const grid = document.getElementById('preset-voices-grid');
+    if (!grid) return;
+    showSkeletonCards(grid, 6);
+    const resp = await fetch('/api/presets/voices');
+    const data = await resp.json();
+    const voices = data.voices || {};
+    if (Object.keys(voices).length === 0) {
+      grid.innerHTML = '<div style="color:var(--text-muted);padding:20px;text-align:center">暂无预制音色</div>';
+      return;
+    }
+    grid.innerHTML = Object.entries(voices).map(([vid, info]) => {
+      const scenes = (info.recommended_scenes || []).slice(0, 3).join('、');
+      return `
+        <div class="preset-voice-card">
+          <div class="preset-voice-icon">${info.gender === 'female' ? '👩' : '👨'}</div>
+          <div class="preset-voice-name">${info.label}</div>
+          <div class="preset-voice-desc">${info.description || ''}</div>
+          <div class="preset-voice-scenes">适合: ${scenes}</div>
+          <button class="btn btn-sm btn-primary btn-block" onclick="usePresetVoice('${vid}')">使用此音色</button>
+        </div>
+      `;
+    }).join('');
+  } catch (e) {
+    toast(`加载预制音色失败: ${e.message}`, 'error');
+  }
+}
+
+// 使用预制音色
+async function usePresetVoice(voiceId) {
+  try {
+    // 先确保 TTS provider 是 edge_tts
+    const getResp = await fetch('/api/settings/tts');
+    const ttsSection = await getResp.json();
+    const ttsData = ttsSection.data || {};
+    ttsData.provider = 'edge_tts';
+    ttsData.default_voice = voiceId;
+    const resp = await fetch('/api/settings/tts', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(ttsData),
+    });
+    const result = await resp.json();
+    toast(result.success ? `已切换到 Edge TTS 并设置音色: ${voiceId}` : '设置失败', result.success ? 'success' : 'error');
+  } catch (e) {
+    toast(`设置失败: ${e.message}`, 'error');
+  }
+}
+
+// ========== 一键生成页面 ==========
+
+const STEP_INFO = {
+  script_extract: { name: '整理参考文案', icon: '<i data-lucide="pen-line"></i>' },
+  script_write: { name: '打磨文案', icon: '<i data-lucide="pen-line"></i>' },
+  tts: { name: '录制配音', icon: '<i data-lucide="mic"></i>' },
+  avatar: { name: '数字人演绎', icon: '<i data-lucide="user-round"></i>' },
+  subtitle: { name: '配上字幕', icon: '<i data-lucide="message-square"></i>' },
+  compose: { name: '剪辑合成', icon: '<i data-lucide="film"></i>' },
+  title: { name: '拟定标题', icon: '<i data-lucide="pin"></i>' },
+  cover: { name: '设计封面', icon: '<i data-lucide="image"></i>' },
+  publish: { name: '准备发布清单', icon: '<i data-lucide="share-2"></i>' },
+};
+
+const STEP_ORDER = ['script_extract', 'script_write', 'tts', 'avatar', 'subtitle', 'compose', 'title', 'cover', 'publish'];
+
+function renderPipeline(stepsState = {}) {
+  const container = document.getElementById('pipeline');
+  container.innerHTML = STEP_ORDER.map(step => {
+    const info = STEP_INFO[step];
+    const status = stepsState[step] || 'pending';
+    const icons = {
+      pending: '○', running: '⟳', success: '✓', failed: '✕', skipped: '−',
+    };
+    const statusText = {
+      pending: '等待中', running: '执行中...', success: '已完成', failed: '失败', skipped: '已跳过',
+    };
+    return `
+      <div class="pipeline-step ${status}">
+        <div class="step-icon">${icons[status] || '○'}</div>
+        <div class="step-info">
+          <div class="step-name">${info.icon} ${info.name}</div>
+          <div class="step-status">${statusText[status] || status}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+  if (window.lucide) lucide.createIcons();
+}
+
+async function loadAvatarsForSelect() {
+  try {
+    const avatars = await api('/api/avatars');
+    const select = document.getElementById('gen-avatar');
+    const ids = avatars.length ? avatars.map(a => a.avatar_id) : ['default'];
+    select.innerHTML = ids.map(id => `<option value="${id}">${id}</option>`).join('');
+  } catch (e) { /* 忽略 */ }
+}
+
+async function loadVoicesForSelect() {
+  try {
+    const voices = await api('/api/voices');
+    const select = document.getElementById('gen-voice');
+    const ids = voices.length ? voices.map(v => v.voice_id) : ['default'];
+    select.innerHTML = ids.map(id => `<option value="${id}">${id}</option>`).join('');
+  } catch (e) { /* 忽略 */ }
+}
+
+async function handleGenerate() {
+  const script = document.getElementById('gen-script').value.trim();
+  const refUrl = document.getElementById('gen-ref-url').value.trim();
+  const avatar = document.getElementById('gen-avatar').value;
+  const voice = document.getElementById('gen-voice').value;
+  const mode = document.getElementById('gen-mode').value;
+  const platform = document.getElementById('gen-platform').value;
+  const autoPublish = document.getElementById('gen-publish').checked;
+
+  if (!script && !refUrl) {
+    toast('请输入文案或参考视频链接', 'error');
+    return;
+  }
+
+  const btn = document.getElementById('gen-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 生成中...';
+
+  // 统一进度反馈：显示全局进度模态框（与创作向导一致）
+  showProgressModal();
+  renderPipeline({});
+
+  try {
+    const result = await api('/api/generate', {
+      method: 'POST',
+      body: {
+        script, reference_video_url: refUrl || null,
+        avatar_id: avatar, voice_id: voice,
+        script_mode: mode, platform, auto_publish: autoPublish,
+      },
+    });
+
+    // 从 steps 构建进度状态
+    const stepsState = {};
+    if (result.steps) {
+      for (const [name, info] of Object.entries(result.steps)) {
+        stepsState[name] = info.status;
+      }
+    }
+    renderPipeline(stepsState);
+    updateProgressModal(stepsState, result);
+
+    // 完成进度模态框（统一成功/失败反馈）
+    const hasFailed = !result.success;
+    finishProgressModal(result, hasFailed);
+
+    // 展示结果
+    const output = result.output || {};
+    const videoPath = output.final_video;
+    const title = output.title || '';
+    const coverPath = output.cover;
+    const scriptText = output.script_text || '';
+
+    // 视频
+    const videoEl = document.getElementById('result-video');
+    if (videoPath) {
+      videoEl.innerHTML = `<video src="/api/files?path=${encodeURIComponent(videoPath)}" controls autoplay></video>`;
+    } else {
+      videoEl.innerHTML = '<div class="result-video-placeholder">视频未生成</div>';
+    }
+
+    // 标题
+    document.getElementById('result-title').textContent = title || '—';
+
+    // 封面
+    const coverEl = document.getElementById('result-cover');
+    if (coverPath) {
+      coverEl.innerHTML = `<img class="meta-image" src="/api/files?path=${encodeURIComponent(coverPath)}" alt="封面">`;
+    } else {
+      coverEl.innerHTML = '<span class="meta-value">—</span>';
+    }
+
+    // 文案
+    document.getElementById('result-script').textContent = scriptText || '—';
+
+    // 详情
+    document.getElementById('result-detail').textContent = JSON.stringify(result, null, 2);
+
+    toast(result.success ? '视频生成成功！' : '生成未完全成功', result.success ? 'success' : 'error');
+  } catch (e) {
+    finishProgressModalError(e.message);
+    toast(`生成失败: ${e.message}`, 'error');
+    console.error(e);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '开始生成视频';
+  }
+}
+
+// ========== 分步创作页面 ==========
+
+async function loadAvatarsForSelect2() {
+  try {
+    const avatars = await api('/api/avatars');
+    const select = document.getElementById('step-avatar');
+    const ids = avatars.length ? avatars.map(a => a.avatar_id) : ['default'];
+    select.innerHTML = ids.map(id => `<option value="${id}">${id}</option>`).join('');
+  } catch (e) { /* 忽略 */ }
+}
+
+async function loadVoicesForSelect2() {
+  try {
+    const voices = await api('/api/voices');
+    const select = document.getElementById('step-voice');
+    const ids = voices.length ? voices.map(v => v.voice_id) : ['default'];
+    select.innerHTML = ids.map(id => `<option value="${id}">${id}</option>`).join('');
+  } catch (e) { /* 忽略 */ }
+}
+
+async function handleRunModule() {
+  const script = document.getElementById('step-script').value.trim();
+  const refUrl = document.getElementById('step-ref-url').value.trim();
+  const avatar = document.getElementById('step-avatar').value;
+  const voice = document.getElementById('step-voice').value;
+  const mode = document.getElementById('step-mode').value;
+  const platform = document.getElementById('step-platform').value;
+  const moduleName = document.getElementById('step-module').value;
+
+  if (!script && !refUrl) {
+    toast('请输入文案或参考视频链接', 'error');
+    return;
+  }
+
+  const btn = document.getElementById('step-run-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 执行中...';
+
+  try {
+    const result = await api('/api/module/run', {
+      method: 'POST',
+      body: {
+        module_name: moduleName, script,
+        reference_video_url: refUrl || null,
+        avatar_id: avatar, voice_id: voice,
+        script_mode: mode, platform,
+      },
+    });
+
+    document.getElementById('step-result').textContent = JSON.stringify(result, null, 2);
+
+    // 展示音频/视频产物
+    const ctx = result.context || {};
+    const audioEl = document.getElementById('step-audio');
+    const videoEl = document.getElementById('step-video');
+
+    if (ctx.audio_path) {
+      audioEl.innerHTML = `<audio src="/api/files?path=${encodeURIComponent(ctx.audio_path)}" controls style="width:100%"></audio>`;
+    } else {
+      audioEl.innerHTML = '<span style="color:var(--text-muted)">无音频产物</span>';
+    }
+
+    const videoPath = ctx.raw_video_path || ctx.final_video;
+    if (videoPath) {
+      videoEl.innerHTML = `<video src="/api/files?path=${encodeURIComponent(videoPath)}" controls style="width:100%;border-radius:10px"></video>`;
+    } else {
+      videoEl.innerHTML = '<span style="color:var(--text-muted)">无视频产物</span>';
+    }
+
+    toast(result.success ? `模块 ${moduleName} 执行成功` : `模块 ${moduleName} 执行失败`, result.success ? 'success' : 'error');
+  } catch (e) {
+    toast(`执行失败: ${e.message}`, 'error');
+    console.error(e);
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'play', '执行此模块');
+  }
+}
+
+// ========== 任务管理页面 ==========
+
+async function loadJobs() {
+  try {
+    const tbody = document.getElementById('jobs-tbody');
+    if (tbody) showSkeletonRows(tbody, 5);
+    const jobs = await api('/api/jobs?limit=50');
+    if (!jobs.length) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:40px;color:var(--text-muted)">暂无任务</td></tr>';
+      return;
+    }
+    tbody.innerHTML = jobs.map(j => `
+      <tr>
+        <td style="font-family:var(--font-mono);font-size:12px">${j.job_id}</td>
+        <td>${statusBadge(j.status)}</td>
+        <td>${formatTime(j.created_at)}</td>
+        <td>${formatTime(j.updated_at)}</td>
+        <td>
+          <button class="btn btn-sm btn-secondary" onclick="showJobDetail('${j.job_id}')">详情</button>
+          ${j.status === 'success' ? '' : `<button class="btn btn-sm btn-secondary" onclick="rerunJob('${j.job_id}')">续跑</button>`}
+          <button class="btn btn-sm btn-danger" onclick="deleteJob('${j.job_id}')">删除</button>
+        </td>
+      </tr>
+    `).join('');
+  } catch (e) {
+    toast(`加载任务失败: ${e.message}`, 'error');
+  }
+}
+
+async function showJobDetail(jobId) {
+  try {
+    const job = await api(`/api/jobs/${jobId}`);
+    const detail = document.getElementById('job-detail');
+    const stepsHtml = (job.steps || []).map(s => `
+      <div class="pipeline-step ${s.status}">
+        <div class="step-icon">${STEP_INFO[s.step]?.icon || '○'}</div>
+        <div class="step-info">
+          <div class="step-name">${STEP_INFO[s.step]?.name || s.step}</div>
+          <div class="step-status">${s.status} ${s.duration ? `· ${s.duration.toFixed(2)}s` : ''}</div>
+        </div>
+      </div>
+    `).join('');
+    const output = job.output || {};
+    const videoUrl = output.final_video ? `/api/files?path=${encodeURIComponent(output.final_video)}` : '';
+    const videoHtml = videoUrl ? `
+      <div style="margin-top:20px">
+        ${output.title ? `<div style="font-weight:600;font-size:15px;margin-bottom:10px">${escapeHtml(output.title)}</div>` : ''}
+        <video src="${videoUrl}" controls preload="metadata" style="width:100%;max-width:420px;border-radius:12px;background:#171512;display:block"></video>
+        <div style="margin-top:10px;display:flex;gap:8px">
+          <a class="btn btn-sm btn-primary" href="${videoUrl}" target="_blank" download><i data-lucide="download"></i> 下载成片</a>
+        </div>
+      </div>` : (job.status === 'success' ? '<div style="margin-top:12px;color:var(--text-muted)">成片文件未登记（可能已被移动或删除）</div>' : '');
+    detail.innerHTML = `
+      <div style="margin-bottom:16px">
+        <strong>任务 ID:</strong> ${job.job_id}<br>
+        <strong>状态:</strong> ${statusBadge(job.status)}<br>
+        <strong>创建时间:</strong> ${formatTime(job.created_at)}
+      </div>
+      <div class="pipeline">${stepsHtml}</div>
+      ${job.error ? `<div style="margin-top:12px;color:var(--color-error)">错误: ${job.error}</div>` : ''}
+      ${videoHtml}
+    `;
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    toast(`加载详情失败: ${e.message}`, 'error');
+  }
+}
+
+async function rerunJob(jobId) {
+  if (!confirm(`确定要续跑任务 ${jobId} 吗？将从失败的步骤继续执行。`)) return;
+  try {
+    toast('正在续跑任务...', 'info');
+    const result = await api(`/api/jobs/${jobId}/rerun`, { method: 'POST' });
+    toast(result.success ? '续跑已启动' : (result.message || '续跑失败'), result.success ? 'success' : 'error');
+    loadJobs();
+  } catch (e) {
+    toast(`续跑失败: ${e.message}`, 'error');
+  }
+}
+
+async function deleteJob(jobId) {
+  if (!confirm(`确定要删除任务 ${jobId} 吗？此操作不可撤销。`)) return;
+  try {
+    await api(`/api/jobs/${jobId}`, { method: 'DELETE' });
+    toast('任务已删除', 'success');
+    loadJobs();
+  } catch (e) {
+    toast(`删除失败: ${e.message}`, 'error');
+  }
+}
+
+// ========== 形象管理页面 ==========
+
+// 上传文件选择时预览
+function onAvatarFileSelected(input) {
+  const file = input.files[0];
+  const textEl = document.getElementById('avatar-upload-text');
+  const previewEl = document.getElementById('avatar-preview');
+  if (!file) {
+    textEl.textContent = '点击或拖拽上传照片/视频';
+    previewEl.style.display = 'none';
+    previewEl.innerHTML = '';
+    return;
+  }
+  textEl.textContent = file.name;
+  previewEl.style.display = 'block';
+  previewEl.innerHTML = '';
+  // 图片直接预览，视频抽帧预览
+  if (file.type.startsWith('image/')) {
+    const url = URL.createObjectURL(file);
+    previewEl.innerHTML = `<img src="${url}" style="max-width:100%;max-height:200px;border-radius:8px;border:1px solid #e0e0e0">`;
+  } else if (file.type.startsWith('video/')) {
+    const url = URL.createObjectURL(file);
+    previewEl.innerHTML = `<video src="${url}" controls style="max-width:100%;max-height:200px;border-radius:8px;border:1px solid #e0e0e0"></video>`;
+  }
+}
+
+async function loadAvatars() {
+  try {
+    const grid = document.getElementById('avatars-grid');
+    if (grid) showSkeletonCards(grid, 6);
+    const avatars = await api('/api/avatars');
+    if (!avatars.length) {
+      grid.innerHTML = '<div class="empty-state"><div class="empty-state-icon"><i data-lucide="user-round"></i></div><div>暂无已注册形象</div><div style="font-size:12px;color:#999;margin-top:6px">请上传真人照片/视频注册</div></div>';
+      if (window.lucide) lucide.createIcons();
+      return;
+    }
+    // AI 生成形象卡：参考来源下拉（已注册形象，排除 default 占位）+ ARK 密钥状态
+    const srcSel = document.getElementById('gen-avatar-source');
+    if (srcSel) {
+      const cur = srcSel.value;
+      srcSel.innerHTML = '<option value="">上传新照片（下方选择文件）</option>' +
+        avatars.filter(a => a.avatar_id !== 'default' && a.reference_image)
+          .map(a => `<option value="${a.avatar_id}">用已注册形象：${a.avatar_id}</option>`).join('');
+      if (cur) srcSel.value = cur;
+    }
+    api('/api/settings/cloud-keys').then(ks => {
+      if (!ks.ARK_API_KEY) {
+        const hint = document.getElementById('gen-avatar-hint');
+        if (hint) hint.innerHTML = '⚠️ 尚未配置 ARK_API_KEY（火山方舟，开通 Seedance 需余额>200元）——到 设置 → 模型配置 → 云端引擎密钥 填写后此功能可用。';
+      }
+    }).catch(() => {});
+    grid.innerHTML = avatars.map(a => {
+      const mode = a.meta?.mode || 'mock';
+      const hasLipSync = a.meta?.has_lip_sync || mode === 'wav2lip';
+      const refType = a.meta?.reference_type || (a.reference_image ? 'photo' : 'unknown');
+      const lipBadge = hasLipSync
+        ? '<span style="color:#10b981;font-size:11px;display:inline-flex;align-items:center;gap:2px"><i data-lucide="smile" style="width:12px;height:12px"></i> 唇形同步</span>'
+        : '<span style="color:#999;font-size:11px">静态图</span>';
+      const modeBadge = `<span style="color:#6b7280;font-size:11px">${mode}</span>`;
+      // 参考图预览
+      let imgHtml = '<div style="width:100%;height:120px;background:#f5f5f5;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#bbb">无预览</div>';
+      if (a.reference_image || hasLipSync || mode !== 'mock') {
+        imgHtml = `<img src="/api/avatars/${encodeURIComponent(a.avatar_id)}/preview" style="width:100%;height:120px;object-fit:cover;border-radius:6px" onerror="this.outerHTML='<div style=&quot;width:100%;height:120px;background:#f5f5f5;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#bbb&quot;>无预览</div>'">`;
+      }
+      return `
+        <div class="asset-card" style="padding:10px">
+          ${imgHtml}
+          <div class="asset-id" style="margin-top:8px">${a.avatar_id}</div>
+          <div style="display:flex;gap:8px;margin-top:4px">${lipBadge} ${modeBadge}</div>
+          ${refType === 'video' ? '<div style="font-size:11px;color:#6b7280;margin-top:2px;display:flex;align-items:center;gap:3px"><i data-lucide="video" style="width:12px;height:12px"></i> 视频参考</div>' : ''}
+          ${a.avatar_id !== 'default' ? `<button class="btn btn-sm btn-danger" style="margin-top:8px" onclick="deleteAvatar('${a.avatar_id}')"><i data-lucide="trash-2"></i> 删除</button>` : ''}
+        </div>
+      `;
+    }).join('');
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    toast(`加载形象失败: ${e.message}`, 'error');
+  }
+}
+
+async function handleRegisterAvatar() {
+  const avatarIdInput = document.getElementById('avatar-id');
+  const avatarId = avatarIdInput.value.trim();
+  const fileInput = document.getElementById('avatar-file');
+  if (!avatarId) { setFieldError(avatarIdInput, '请输入形象 ID'); toast('请输入形象 ID', 'error'); return; }
+  if (!isValidId(avatarId)) { setFieldError(avatarIdInput, 'ID 只能包含英文字母和数字（3-32位）'); toast('形象 ID 格式不正确', 'error'); return; }
+  setFieldSuccess(avatarIdInput);
+  if (!fileInput.files.length) { toast('请选择参考照片或视频', 'error'); return; }
+
+  const file = fileInput.files[0];
+  const isImage = file.type.startsWith('image/');
+  const isVideo = file.type.startsWith('video/');
+  if (!isImage && !isVideo) { toast('请上传图片或视频文件', 'error'); return; }
+
+  const formData = new FormData();
+  formData.append('avatar_id', avatarId);
+  formData.append('file', file);
+
+  const btn = document.getElementById('avatar-reg-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 注册中...';
+
+  try {
+    const resp = await fetch('/api/avatars/register', { method: 'POST', body: formData });
+    const result = await resp.json();
+    if (result.success) {
+      toast(`形象注册成功！${isImage ? '照片' : '视频'}已保存，将用于唇形同步（MuseTalk，失败自动降级 Wav2Lip）`, 'success');
+      document.getElementById('avatar-id').value = '';
+      fileInput.value = '';
+      document.getElementById('avatar-upload-text').textContent = '点击或拖拽上传照片/视频';
+      document.getElementById('avatar-preview').style.display = 'none';
+      document.getElementById('avatar-preview').innerHTML = '';
+      loadAvatars();
+    } else {
+      toast('注册失败', 'error');
+    }
+  } catch (e) {
+    toast(`注册失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'download', '注册形象（唇形同步）');
+  }
+}
+
+// ========== 音色管理页面 ==========
+
+async function loadVoices() {
+  try {
+    const grid = document.getElementById('voices-grid');
+    if (grid) showSkeletonCards(grid, 6);
+    const voices = await api('/api/voices');
+    if (!voices.length) {
+      grid.innerHTML = '<div class="empty-state"><div class="empty-state-icon"><i data-lucide="mic"></i></div><div>暂无已注册音色</div></div>';
+      if (window.lucide) lucide.createIcons();
+      return;
+    }
+    grid.innerHTML = voices.map(v => `
+      <div class="asset-card">
+        <div class="asset-id">${v.voice_id}</div>
+        <div class="asset-meta">${v.type === 'custom' ? '自定义音色' : '内置默认'}${v.provider ? ' · ' + v.provider : ''}</div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          ${v.sample ? `<button class="btn btn-sm btn-secondary" onclick="playVoiceSample('${v.voice_id}', this)"><i data-lucide="play"></i> 试听原声</button>` : ''}
+          ${v.type === 'custom' ? `<button class="btn btn-sm btn-danger" onclick="deleteVoice('${v.voice_id}')"><i data-lucide="trash-2"></i> 删除</button>` : ''}
+        </div>
+      </div>
+    `).join('');
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    toast(`加载音色失败: ${e.message}`, 'error');
+  }
+}
+
+// 播放已注册音色的原声样本（直接取样本文件，无需合成，即点即听）
+let _voiceSampleAudio = null;
+let _voiceSampleBtn = null;
+
+function playVoiceSample(voiceId, btn) {
+  // 与"试听克隆效果"播放器互斥，避免两条音频叠音
+  if (_currentPreviewAudio && !_currentPreviewAudio.paused) {
+    _currentPreviewAudio.pause();
+    if (_currentPreviewBtn) { _currentPreviewBtn.classList.remove('playing'); setBtnIcon(_currentPreviewBtn, 'play', ''); }
+    _currentPreviewAudio = null;
+    _currentPreviewBtn = null;
+  }
+  if (_voiceSampleAudio) {
+    _voiceSampleAudio.pause();
+    if (_voiceSampleBtn) setBtnIcon(_voiceSampleBtn, 'play', '试听原声');
+    const samePlaying = _voiceSampleBtn === btn;
+    _voiceSampleAudio = null;
+    _voiceSampleBtn = null;
+    if (samePlaying) return;
+  }
+  const audio = new Audio(`/api/voices/${encodeURIComponent(voiceId)}/sample`);
+  _voiceSampleAudio = audio;
+  _voiceSampleBtn = btn;
+  setBtnIcon(btn, 'square', '停止');
+  const reset = () => {
+    setBtnIcon(btn, 'play', '试听原声');
+    _voiceSampleAudio = null;
+    _voiceSampleBtn = null;
+  };
+  audio.addEventListener('ended', reset);
+  audio.addEventListener('error', () => { reset(); toast('样本播放失败', 'error'); });
+  audio.play().catch(() => { reset(); toast('样本播放失败', 'error'); });
+}
+
+// 删除已注册音色/形象（默认资产不可删，服务端双重校验；参考照片/视频随目录一并删除）
+async function deleteVoice(voiceId) {
+  if (!confirm(`确定删除音色「${voiceId}」？原声样本与注册信息将一并删除，不可恢复。`)) return;
+  try {
+    await api(`/api/voices/${encodeURIComponent(voiceId)}`, { method: 'DELETE' });
+    toast('音色已删除', 'success');
+    if (typeof wizardState !== 'undefined') wizardState.initialized = false; // 向导下次进入时重载资产
+    loadVoices();
+  } catch (e) {
+    toast(`删除失败: ${e.message}`, 'error');
+  }
+}
+
+// AI 生成形象：头像+场景提示词 → Seedance 生成动态参考视频 → 注册（长任务，约1-3分钟）
+async function handleGenerateAvatar() {
+  const idInput = document.getElementById('gen-avatar-id');
+  const avatarId = idInput.value.trim();
+  if (!avatarId) { setFieldError(idInput, '请输入形象 ID'); toast('请输入形象 ID', 'error'); return; }
+  if (!isValidId(avatarId)) { setFieldError(idInput, 'ID 只能包含英文字母和数字（3-32位）'); toast('形象 ID 格式不正确', 'error'); return; }
+  setFieldSuccess(idInput);
+  const prompt = document.getElementById('gen-avatar-prompt').value.trim();
+  if (!prompt) { toast('请填写场景提示词', 'error'); return; }
+  const source = document.getElementById('gen-avatar-source').value;
+  const fileInput = document.getElementById('gen-avatar-file');
+  if (!source && !fileInput.files.length) { toast('请上传参考头像，或在下拉里选一个已注册形象', 'error'); return; }
+
+  const formData = new FormData();
+  formData.append('avatar_id', avatarId);
+  formData.append('prompt', prompt);
+  if (source) formData.append('source_avatar_id', source);
+  else formData.append('file', fileInput.files[0]);
+
+  const btn = document.getElementById('gen-avatar-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 云端生成中（约 1-3 分钟，请勿关闭页面）...';
+  try {
+    const resp = await fetch('/api/avatars/generate', { method: 'POST', body: formData });
+    const result = await resp.json();
+    if (result.success) {
+      toast(`形象 ${avatarId} 已生成并注册`, 'success');
+      idInput.value = '';
+      document.getElementById('gen-avatar-prompt').value = '';
+      fileInput.value = '';
+      if (typeof wizardState !== 'undefined') wizardState.initialized = false;
+      loadAvatars();
+    } else {
+      toast(`生成失败: ${result.error || '未知错误'}`, 'error');
+    }
+  } catch (e) {
+    toast(`生成失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'wand-sparkles', ' AI 生成并注册（约 10 元/次）');
+  }
+}
+
+async function deleteAvatar(avatarId) {
+  if (!confirm(`确定删除形象「${avatarId}」？参考照片/视频与注册信息将一并删除，不可恢复。`)) return;
+  try {
+    await api(`/api/avatars/${encodeURIComponent(avatarId)}`, { method: 'DELETE' });
+    toast('形象已删除', 'success');
+    if (typeof wizardState !== 'undefined') wizardState.initialized = false;
+    loadAvatars();
+  } catch (e) {
+    toast(`删除失败: ${e.message}`, 'error');
+  }
+}
+
+async function handleRegisterVoice() {
+  const voiceIdInput = document.getElementById('voice-id');
+  const voiceId = voiceIdInput.value.trim();
+  const fileInput = document.getElementById('voice-file');
+  if (!voiceId) { setFieldError(voiceIdInput, '请输入音色 ID'); toast('请输入音色 ID', 'error'); return; }
+  if (!isValidId(voiceId)) { setFieldError(voiceIdInput, 'ID 只能包含英文字母和数字（3-32位）'); toast('音色 ID 格式不正确', 'error'); return; }
+  setFieldSuccess(voiceIdInput);
+  if (!fileInput.files.length) { toast('请选择样本音频', 'error'); return; }
+
+  const formData = new FormData();
+  formData.append('voice_id', voiceId);
+  formData.append('file', fileInput.files[0]);
+
+  const btn = document.getElementById('voice-reg-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 注册中...';
+
+  try {
+    const resp = await fetch('/api/voices/register', { method: 'POST', body: formData });
+    const result = await resp.json();
+    toast(result.success ? '音色注册成功' : '注册失败', result.success ? 'success' : 'error');
+    if (result.success) {
+      document.getElementById('voice-id').value = '';
+      fileInput.value = '';
+      loadVoices();
+    }
+  } catch (e) {
+    toast(`注册失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'download', '注册音色');
+  }
+}
+
+// ========== 硬件分档与模型库 ==========
+
+const TIER_INFO = {
+  cloud: { label: '云端档', desc: '未检测到可用独显——本地重模型已锁定；云端引擎（即梦数字人 / Seedance 空镜）不受影响' },
+  lite: { label: '标准档', desc: '4-16GB 显卡：音色克隆 + MuseTalk 数字人在本机运行；更重的本地模型已锁定，防止显存不足拖垮任务' },
+  pro: { label: '旗舰档', desc: '≥16GB 大显存：全部本地模型可解锁运行' },
+};
+
+async function loadHardwareProfile() {
+  const badge = document.getElementById('hw-tier-badge');
+  const summary = document.getElementById('hw-summary');
+  const catalog = document.getElementById('model-catalog');
+  if (!catalog) return;
+  try {
+    const hw = await api('/api/hardware');
+    const info = TIER_INFO[hw.tier] || { label: hw.tier, desc: '' };
+    badge.className = 'badge ' + (hw.tier === 'pro' ? 'badge-success' : hw.tier === 'lite' ? 'badge-info' : 'badge-warning');
+    badge.textContent = info.label + (hw.tier_source === 'manual' ? '（手动指定）' : '');
+    const gpuDesc = hw.gpus && hw.gpus.length
+      ? hw.gpus.map(g => `${g.name}（${(g.total_mb / 1024).toFixed(0)}GB 显存）`).join('、')
+      : '未检测到 NVIDIA 独显';
+    summary.innerHTML = `<strong>${gpuDesc}</strong> — ${info.desc}`;
+    catalog.innerHTML = (hw.models || []).map(m => {
+      let stateBadge, stateClass;
+      if (!m.allowed) { stateBadge = '需' + (TIER_INFO[m.tier] ? TIER_INFO[m.tier].label : m.tier); stateClass = 'locked'; }
+      else if (m.installed) { stateBadge = m.disk_gb ? '已安装' : '内置'; stateClass = 'installed'; }
+      else { stateBadge = '未安装'; stateClass = 'missing'; }
+      return `
+        <div class="model-card ${m.allowed ? '' : 'model-locked'}">
+          <div class="model-card-head">
+            <span class="model-name">${m.name}</span>
+            <span class="model-state ${stateClass}">${stateBadge}</span>
+          </div>
+          <div class="model-desc">${m.desc}</div>
+          <div class="model-meta">${m.disk_gb ? `占用约 ${m.disk_gb}GB` : '云端服务，不占磁盘'}${m.min_vram_gb ? ` · 需 ≥${m.min_vram_gb}GB 显存` : ''}</div>
+          ${(!m.installed || !m.allowed) ? `<button class="btn btn-sm btn-secondary" style="margin-top:10px" onclick="showModelInstallHint('${m.id}')">${m.allowed ? '安装指引' : '为什么锁定'}</button>` : ''}
+        </div>`;
+    }).join('');
+    window._hwModels = hw.models || [];
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {
+    if (summary) summary.textContent = `硬件检测失败: ${e.message}`;
+  }
+}
+
+function showModelInstallHint(modelId) {
+  const m = (window._hwModels || []).find(x => x.id === modelId);
+  if (!m) return;
+  const lockNote = m.allowed ? '' : `本机档位不足（该模型需 ≥${m.min_vram_gb}GB 显存），已被硬性锁定——即使装上也不会运行，防止显存不足拖垮任务。如需使用请在达标机器上部署。\n\n在达标机器上的安装方式：\n`;
+  alert(`【${m.name}】\n\n${lockNote}${m.install}`);
+}
+
+// ========== 系统状态页面 ==========
+
+async function loadHealth() {
+  try {
+    const health = await api('/api/health');
+    const container = document.getElementById('health-content');
+    const items = [
+      { key: 'ffmpeg', label: 'FFmpeg 视频处理', icon: '<i data-lucide="film"></i>' },
+      { key: 'gpu_tts', label: '云端 TTS 服务', icon: '<i data-lucide="mic"></i>' },
+      { key: 'gpu_avatar', label: '云端数字人服务', icon: '<i data-lucide="user-round"></i>' },
+      { key: 'llm_mock', label: 'LLM 模式', icon: '<i data-lucide="brain"></i>' },
+      { key: 'avatars_count', label: '已注册形象', icon: '<i data-lucide="users"></i>' },
+      { key: 'voices_count', label: '已注册音色', icon: '<i data-lucide="music"></i>' },
+    ];
+    container.innerHTML = items.map(item => {
+      const val = health[item.key];
+      let display;
+      if (typeof val === 'boolean') {
+        display = val
+          ? '<span class="badge badge-success">可用</span>'
+          : '<span class="badge badge-error">不可用</span>';
+      } else if (item.key === 'llm_mock') {
+        display = val
+          ? '<span class="badge badge-warning">Mock 模式</span>'
+          : '<span class="badge badge-success">真实 API</span>';
+      } else {
+        display = `<span class="badge badge-info">${val}</span>`;
+      }
+      return `
+        <div class="card" style="display:flex;align-items:center;justify-content:space-between">
+          <div style="display:flex;align-items:center;gap:14px">
+            <span style="display:inline-flex;width:24px;height:24px;color:var(--color-primary)">${item.icon}</span>
+            <span style="font-weight:600">${item.label}</span>
+          </div>
+          ${display}
+        </div>
+      `;
+    }).join('');
+    if (window.lucide) lucide.createIcons();
+
+    // 更新侧边栏状态
+    const dot = document.getElementById('status-dot');
+    const text = document.getElementById('status-text');
+    if (health.ffmpeg) {
+      dot.classList.remove('offline');
+      text.textContent = '系统正常';
+    } else {
+      dot.classList.add('offline');
+      text.textContent = '系统异常';
+    }
+  } catch (e) {
+    toast(`健康检查失败: ${e.message}`, 'error');
+  }
+}
+
+// ========== 文案工作台页面 ==========
+
+let currentScriptAction = 'polish';
+
+async function loadAvatarsForSelect3() {
+  try {
+    const avatars = await api('/api/avatars');
+    const select = document.getElementById('batch-avatar');
+    if (!select) return;
+    const ids = avatars.length ? avatars.map(a => a.avatar_id) : ['default'];
+    select.innerHTML = ids.map(id => `<option value="${id}">${id}</option>`).join('');
+  } catch (e) { /* 忽略 */ }
+}
+
+async function loadVoicesForSelect3() {
+  try {
+    const voices = await api('/api/voices');
+    const select = document.getElementById('batch-voice');
+    if (!select) return;
+    const ids = voices.length ? voices.map(v => v.voice_id) : ['default'];
+    select.innerHTML = ids.map(id => `<option value="${id}">${id}</option>`).join('');
+  } catch (e) { /* 忽略 */ }
+}
+
+function selectScriptAction(action) {
+  currentScriptAction = action;
+  document.querySelectorAll('.action-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.action === action);
+  });
+  // 显示/隐藏附加输入
+  document.getElementById('topic-input-group').style.display = action === 'generate' ? 'block' : 'none';
+  document.getElementById('style-input-group').style.display = action === 'style' ? 'block' : 'none';
+}
+
+async function handleScriptProcess() {
+  const script = document.getElementById('script-input').value.trim();
+  const topic = document.getElementById('script-topic').value.trim();
+  const style = document.getElementById('script-style').value;
+  const action = currentScriptAction;
+
+  if (action !== 'generate' && !script) {
+    toast('请输入文案', 'error');
+    return;
+  }
+  if (action === 'generate' && !topic && !script) {
+    toast('请输入创作主题', 'error');
+    return;
+  }
+
+  const btn = document.getElementById('script-process-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> AI 处理中...';
+
+  try {
+    const result = await api('/api/script/process', {
+      method: 'POST',
+      body: { script, action, style: action === 'style' ? style : null, topic: action === 'generate' ? topic : null },
+    });
+
+    if (result.success) {
+      document.getElementById('script-output').value = result.script;
+      document.getElementById('script-output-count').textContent = `${result.char_count} 字`;
+      toast(`处理成功${result.mock ? '（Mock 模式）' : ''}`, 'success');
+    } else {
+      toast(`处理失败: ${result.error}`, 'error');
+    }
+  } catch (e) {
+    toast(`处理失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'play', '执行 AI 处理');
+  }
+}
+
+function handleScriptCopy() {
+  const output = document.getElementById('script-output');
+  if (!output.value) {
+    toast('暂无内容可复制', 'error');
+    return;
+  }
+  output.select();
+  document.execCommand('copy');
+  toast('已复制到剪贴板', 'success');
+}
+
+function handleScriptToGenerate() {
+  const output = document.getElementById('script-output').value;
+  if (!output) {
+    toast('暂无文案，请先处理', 'error');
+    return;
+  }
+  document.getElementById('gen-script').value = output;
+  navigate('generate');
+  toast('已填入文案，可点击「开始生成视频」', 'info');
+}
+
+function handleScriptClear() {
+  document.getElementById('script-input').value = '';
+  document.getElementById('script-output').value = '';
+  document.getElementById('script-topic').value = '';
+  document.getElementById('script-char-count').textContent = '0 字';
+  document.getElementById('script-output-count').textContent = '0 字';
+}
+
+// ========== 批量处理页面 ==========
+
+let _batchMode = 'simple'; // 'simple' | 'matrix'
+
+function switchBatchMode(mode) {
+  _batchMode = mode;
+  const simpleBtn = document.getElementById('batch-mode-simple');
+  const matrixBtn = document.getElementById('batch-mode-matrix');
+  const simpleFields = document.getElementById('batch-simple-fields');
+  const matrixFields = document.getElementById('batch-matrix-fields');
+  const hintSimple = document.getElementById('batch-mode-hint-simple');
+  const hintMatrix = document.getElementById('batch-mode-hint-matrix');
+  if (mode === 'matrix') {
+    simpleBtn.className = 'btn btn-sm btn-secondary';
+    matrixBtn.className = 'btn btn-sm btn-primary';
+    simpleFields.style.display = 'none';
+    matrixFields.style.display = '';
+    hintSimple.style.display = 'none';
+    hintMatrix.style.display = '';
+    loadMatrixOptions();
+    updateMatrixPreview();
+  } else {
+    simpleBtn.className = 'btn btn-sm btn-primary';
+    matrixBtn.className = 'btn btn-sm btn-secondary';
+    simpleFields.style.display = '';
+    matrixFields.style.display = 'none';
+    hintSimple.style.display = '';
+    hintMatrix.style.display = 'none';
+  }
+}
+
+async function loadMatrixOptions() {
+  // 加载数字人和音色列表到矩阵 checkbox 网格
+  const avatarsEl = document.getElementById('batch-matrix-avatars');
+  const voicesEl = document.getElementById('batch-matrix-voices');
+  if (!avatarsEl || !voicesEl) return;
+  if (avatarsEl.children.length) return; // 已加载过
+  try {
+    const avatars = await api('/api/avatars');
+    const avatarList = avatars.avatars || avatars || [];
+    avatarsEl.innerHTML = avatarList.map(a => `
+      <label class="matrix-checkbox-item">
+        <input type="checkbox" value="${a.id || a.avatar_id || 'default'}" onchange="updateMatrixPreview()" ${a.id === 'default' ? 'checked' : ''}>
+        <span>${a.name || a.id || 'default'}</span>
+      </label>
+    `).join('') || '<div class="hint">无可用数字人</div>';
+
+    const voices = await api('/api/voices');
+    const voiceList = voices.voices || voices || [];
+    voicesEl.innerHTML = voiceList.map(v => `
+      <label class="matrix-checkbox-item">
+        <input type="checkbox" value="${v.id || v.voice_id || 'default'}" onchange="updateMatrixPreview()" ${v.id === 'default' ? 'checked' : ''}>
+        <span>${v.name || v.id || 'default'}</span>
+      </label>
+    `).join('') || '<div class="hint">无可用音色</div>';
+  } catch (e) {
+    avatarsEl.innerHTML = `<div class="hint">加载失败: ${e.message}</div>`;
+    voicesEl.innerHTML = `<div class="hint">加载失败: ${e.message}</div>`;
+  }
+}
+
+function updateMatrixPreview() {
+  const preview = document.getElementById('batch-matrix-preview');
+  if (!preview) return;
+  const avatars = Array.from(document.querySelectorAll('#batch-matrix-avatars input:checked')).map(c => c.value);
+  const voices = Array.from(document.querySelectorAll('#batch-matrix-voices input:checked')).map(c => c.value);
+  const scriptsText = document.getElementById('batch-scripts').value.trim();
+  const scriptCount = scriptsText ? scriptsText.split(/\n\s*\n/).filter(s => s.trim()).length : 0;
+  const total = avatars.length * voices.length * Math.max(scriptCount, 1);
+  preview.textContent = `已选 ${avatars.length} 形象 × ${voices.length} 音色 × ${scriptCount || 1} 文案 = 共 ${total} 个视频变体`;
+}
+
+async function handleBatchGenerate() {
+  const scriptsText = document.getElementById('batch-scripts').value.trim();
+  if (!scriptsText) {
+    toast('请输入文案', 'error');
+    return;
+  }
+
+  // 按空行分割
+  const scripts = scriptsText.split(/\n\s*\n/).map(s => s.trim()).filter(s => s);
+  if (scripts.length === 0) {
+    toast('未识别到有效文案', 'error');
+    return;
+  }
+
+  const mode = document.getElementById('batch-mode').value;
+  const platform = document.getElementById('batch-platform').value;
+
+  // 矩阵模式
+  if (_batchMode === 'matrix') {
+    await handleMatrixGenerate(scripts, mode, platform);
+    return;
+  }
+
+  // 普通批量模式（原有逻辑）
+  const avatar = document.getElementById('batch-avatar').value;
+  const voice = document.getElementById('batch-voice').value;
+
+  const btn = document.getElementById('batch-run-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 批量生成中...';
+
+  // 初始化进度列表
+  const listEl = document.getElementById('batch-progress-list');
+  const badgeEl = document.getElementById('batch-progress-badge');
+  badgeEl.textContent = `0 / ${scripts.length}`;
+  listEl.innerHTML = scripts.map((s, i) => `
+    <div class="batch-item" id="batch-item-${i}">
+      <div class="batch-item-index">${i + 1}</div>
+      <div class="batch-item-content">
+        <div class="batch-item-text">${s.substring(0, 60)}${s.length > 60 ? '...' : ''}</div>
+        <div class="batch-item-meta">等待中...</div>
+      </div>
+    </div>
+  `).join('');
+
+  try {
+    const items = scripts.map(s => ({
+      script: s, avatar_id: avatar, voice_id: voice,
+      script_mode: mode, platform, auto_publish: false,
+    }));
+
+    // 逐条提交并更新进度
+    let completed = 0;
+    for (let i = 0; i < items.length; i++) {
+      const itemEl = document.getElementById(`batch-item-${i}`);
+      itemEl.classList.add('running');
+      itemEl.querySelector('.batch-item-meta').textContent = '生成中...';
+
+      try {
+        const result = await api('/api/generate', { method: 'POST', body: items[i] });
+        completed++;
+        badgeEl.textContent = `${completed} / ${scripts.length}`;
+        if (result.success) {
+          itemEl.classList.remove('running');
+          itemEl.classList.add('success');
+          const videoPath = result.output?.final_video || '';
+          itemEl.querySelector('.batch-item-meta').innerHTML = `<i data-lucide="check-circle"></i> 成功 · ${videoPath ? `<a href="/api/files?path=${encodeURIComponent(videoPath)}" target="_blank">查看视频</a>` : ''}`;
+          if (window.lucide) lucide.createIcons();
+        } else {
+          itemEl.classList.remove('running');
+          itemEl.classList.add('failed');
+          itemEl.querySelector('.batch-item-meta').innerHTML = `<i data-lucide="x-circle"></i> 失败: ${escapeHtml(result.error || '未知错误')}`;
+          if (window.lucide) lucide.createIcons();
+        }
+      } catch (e) {
+        itemEl.classList.remove('running');
+        itemEl.classList.add('failed');
+        itemEl.querySelector('.batch-item-meta').innerHTML = `<i data-lucide="x-circle"></i> 异常: ${escapeHtml(e.message)}`;
+        if (window.lucide) lucide.createIcons();
+      }
+    }
+
+    const successCount = document.querySelectorAll('.batch-item.success').length;
+    toast(`批量完成：${successCount}/${scripts.length} 成功`, successCount === scripts.length ? 'success' : 'info');
+  } catch (e) {
+    toast(`批量处理失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    setBtnIcon(btn, 'package', '开始批量生成');
+  }
+}
+
+// 矩阵生成（对标万兴播爆批量裂变）
+async function handleMatrixGenerate(scripts, mode, platform) {
+  const avatarIds = Array.from(document.querySelectorAll('#batch-matrix-avatars input:checked')).map(c => c.value);
+  const voiceIds = Array.from(document.querySelectorAll('#batch-matrix-voices input:checked')).map(c => c.value);
+  const parallel = parseInt(document.getElementById('batch-matrix-parallel').value);
+
+  if (!avatarIds.length) { toast('请至少选择一个数字人', 'error'); return; }
+  if (!voiceIds.length) { toast('请至少选择一个音色', 'error'); return; }
+
+  const btn = document.getElementById('batch-run-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 矩阵生成中...';
+
+  const listEl = document.getElementById('batch-progress-list');
+  const badgeEl = document.getElementById('batch-progress-badge');
+
+  // 对每条文案提交矩阵生成
+  let allJobIds = [];
+  let allMatrixMeta = [];
+  for (const script of scripts) {
+    try {
+      const result = await api('/api/batch/matrix', {
+        method: 'POST',
+        body: {
+          script, avatar_ids: avatarIds, voice_ids: voiceIds,
+          script_mode: mode, platform, auto_publish: false, parallel,
+        },
+      });
+      if (result.success) {
+        allJobIds = allJobIds.concat(result.job_ids);
+        allMatrixMeta = allMatrixMeta.concat(result.matrix.map(m => ({...m, script: script.substring(0, 40)})));
+      }
+    } catch (e) {
+      toast(`矩阵提交失败: ${e.message}`, 'error');
+      btn.disabled = false;
+      setBtnIcon(btn, 'package', '开始批量生成');
+      return;
+    }
+  }
+
+  const total = allJobIds.length;
+  badgeEl.textContent = `0 / ${total}`;
+  listEl.innerHTML = allMatrixMeta.map((m, i) => `
+    <div class="batch-item" id="batch-item-${i}">
+      <div class="batch-item-index">${i + 1}</div>
+      <div class="batch-item-content">
+        <div class="batch-item-text">${escapeHtml(m.avatar_id)} × ${escapeHtml(m.voice_id)}${m.script ? ' · ' + escapeHtml(m.script) : ''}</div>
+        <div class="batch-item-meta">排队中...</div>
+      </div>
+    </div>
+  `).join('');
+
+  // 轮询每个 job 状态
+  let completed = 0;
+  const pollInterval = setInterval(async () => {
+    for (let i = 0; i < allJobIds.length; i++) {
+      const itemEl = document.getElementById(`batch-item-${i}`);
+      if (!itemEl || itemEl.classList.contains('success') || itemEl.classList.contains('failed')) continue;
+      try {
+        const job = await api(`/api/jobs/${allJobIds[i]}`);
+        const status = job.status || 'pending';
+        if (status === 'running') {
+          if (!itemEl.classList.contains('running')) {
+            itemEl.classList.add('running');
+            const step = job.current_step || job.steps?.find(s => s.status === 'running')?.name || '';
+            itemEl.querySelector('.batch-item-meta').textContent = step ? `执行中: ${step}` : '生成中...';
+          }
+        } else if (status === 'success' || status === 'completed') {
+          itemEl.classList.remove('running');
+          itemEl.classList.add('success');
+          const videoPath = job.video_path || job.output?.final_video || '';
+          itemEl.querySelector('.batch-item-meta').innerHTML = `<i data-lucide="check-circle"></i> 成功 ${videoPath ? `· <a href="/api/files?path=${encodeURIComponent(videoPath)}" target="_blank">查看</a>` : ''}`;
+          if (window.lucide) lucide.createIcons();
+          completed++;
+          badgeEl.textContent = `${completed} / ${total}`;
+        } else if (status === 'failed' || status === 'error') {
+          itemEl.classList.remove('running');
+          itemEl.classList.add('failed');
+          itemEl.querySelector('.batch-item-meta').innerHTML = `<i data-lucide="x-circle"></i> 失败: ${escapeHtml(job.error || '未知')}`;
+          if (window.lucide) lucide.createIcons();
+          completed++;
+          badgeEl.textContent = `${completed} / ${total}`;
+        }
+      } catch (e) {}
+    }
+    if (completed >= total) {
+      clearInterval(pollInterval);
+      const successCount = document.querySelectorAll('.batch-item.success').length;
+      toast(`矩阵完成：${successCount}/${total} 成功`, successCount === total ? 'success' : 'info');
+      btn.disabled = false;
+      setBtnIcon(btn, 'package', '开始批量生成');
+    }
+  }, 2000);
+}
+
+// ========== 初始化 ==========
+
+document.addEventListener('DOMContentLoaded', () => {
+  // 初始化 Lucide 矢量图标（替换全站 Emoji，专业图标系统）
+  if (window.lucide) lucide.createIcons();
+
+  // 导航绑定
+  PAGES.forEach(p => {
+    const nav = document.getElementById(`nav-${p}`);
+    if (nav) nav.addEventListener('click', () => navigate(p));
+  });
+
+  // 移动端：汉堡菜单切换侧边栏抽屉
+  document.getElementById('menu-toggle')?.addEventListener('click', () => {
+    const sidebar = document.querySelector('.sidebar');
+    if (sidebar?.classList.contains('open')) {
+      closeSidebarDrawer();
+    } else {
+      openSidebarDrawer();
+    }
+  });
+  // 移动端：点击遮罩关闭抽屉
+  document.getElementById('sidebar-overlay')?.addEventListener('click', closeSidebarDrawer);
+  // 移动端：快速创建按钮
+  document.getElementById('mobile-quick-create')?.addEventListener('click', () => navigate('wizard'));
+  // 移动端：底部导航栏
+  document.querySelectorAll('.bottom-nav-item').forEach(item => {
+    item.addEventListener('click', () => navigate(item.dataset.page));
+  });
+
+  // 按钮绑定
+  document.getElementById('gen-btn').addEventListener('click', handleGenerate);
+  document.getElementById('step-run-btn').addEventListener('click', handleRunModule);
+  document.getElementById('avatar-reg-btn').addEventListener('click', handleRegisterAvatar);
+  document.getElementById('voice-reg-btn').addEventListener('click', handleRegisterVoice);
+  document.getElementById('refresh-jobs-btn').addEventListener('click', loadJobs);
+  document.getElementById('refresh-health-btn').addEventListener('click', loadHealth);
+
+  // 文案工作台
+  document.querySelectorAll('.action-btn').forEach(btn => {
+    btn.addEventListener('click', () => selectScriptAction(btn.dataset.action));
+  });
+  document.getElementById('script-process-btn').addEventListener('click', handleScriptProcess);
+  document.getElementById('script-copy-btn').addEventListener('click', handleScriptCopy);
+  document.getElementById('script-to-generate-btn').addEventListener('click', handleScriptToGenerate);
+  document.getElementById('script-clear-btn').addEventListener('click', handleScriptClear);
+  document.getElementById('script-input').addEventListener('input', e => {
+    document.getElementById('script-char-count').textContent = `${e.target.value.length} 字`;
+  });
+
+  // 批量处理
+  document.getElementById('batch-run-btn').addEventListener('click', handleBatchGenerate);
+
+  // 模板中心刷新
+  document.getElementById('refresh-templates-btn')?.addEventListener('click', () => {
+    _templatesCache = null;
+    loadTemplatesCenter();
+  });
+  document.getElementById('refresh-scene-templates-btn')?.addEventListener('click', loadSceneTemplates);
+  document.getElementById('refresh-preset-avatars-btn')?.addEventListener('click', loadPresetAvatars);
+  document.getElementById('refresh-preset-voices-btn')?.addEventListener('click', loadPresetVoices);
+
+  // 首页仪表盘按钮
+  document.getElementById('dash-new-video-btn')?.addEventListener('click', () => navigate('wizard'));
+  document.getElementById('dash-from-template-btn')?.addEventListener('click', () => navigate('templates'));
+  document.getElementById('dash-view-all-jobs')?.addEventListener('click', () => navigate('jobs'));
+  document.getElementById('dash-view-all-templates')?.addEventListener('click', () => navigate('templates'));
+  // 场景卡点击跳转到创作向导，并带入场景分类上下文
+  document.querySelectorAll('.scene-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const scene = card.dataset.scene;
+      wizardState.sceneCategory = scene;
+      navigate('wizard');
+      // 应用该场景分类的推荐默认配置
+      applySceneCategoryDefaults(scene);
+    });
+  });
+
+  // 进度模态框关闭
+  document.getElementById('progress-modal-close')?.addEventListener('click', closeProgressModal);
+
+  // 初始渲染进度
+  renderPipeline({});
+
+  // 加载首页数据（默认首页仪表盘）
+  navigate('dashboard');
+  loadHealth();
+});
+
+// ========== 时间轴剪辑编辑器（画中画/B-roll） ==========
+
+// 时间轴编辑器状态
+const tlState = {
+  jobs: [],              // 任务列表
+  currentJob: null,      // 当前选中的任务
+  videoPath: '',         // 当前视频路径
+  videoDuration: 0,      // 视频时长
+  subtitleSegments: [],  // 字幕片段 [{text, start, end}]
+  brollAssets: [],       // B-roll 素材库
+  selectedAsset: null,   // 当前选中的素材
+  clips: [],             // 已添加的 B-roll 片段
+  pendingClip: null,     // 正在编辑的片段（弹窗中）
+  editingClipIdx: -1,    // 正在编辑的已有片段索引（-1 表示新增）
+  timelineWidth: 800,    // 时间轴像素宽度
+  pxPerSec: 20,          // 每秒像素数
+  quickEditAction: '',   // 当前快捷剪辑操作
+};
+
+// 初始化时间轴编辑器
+async function initTimelineEditor() {
+  await Promise.all([loadTimelineJobs(), loadBrollAssets()]);
+}
+
+// 加载有视频的任务列表
+async function loadTimelineJobs() {
+  try {
+    const jobs = await api('/api/jobs?limit=50');
+    const select = document.getElementById('tl-job-select');
+    // 筛选有视频产物的任务
+    const videoJobs = [];
+    for (const job of jobs) {
+      const detail = await api(`/api/jobs/${job.job_id}`);
+      const output = detail.output || {};
+      const steps = detail.steps || [];
+      // 检查是否有 avatar 或 compose 步骤成功
+      const hasVideo = steps.some(s =>
+        (s.step === 'avatar' || s.step === 'compose') &&
+        s.status === 'success' && s.result
+      );
+      if (hasVideo) {
+        const videoPath = output.final_video || output.raw_video ||
+          (steps.find(s => s.step === 'avatar')?.result?.video_path) || '';
+        videoJobs.push({
+          job_id: job.job_id,
+          status: job.status,
+          created_at: job.created_at,
+          video_path: videoPath,
+          output,
+          steps,
+        });
+      }
+    }
+    tlState.jobs = videoJobs;
+    select.innerHTML = '<option value="">-- 选择任务 --</option>' +
+      videoJobs.map(j => {
+        const date = new Date(j.created_at * 1000).toLocaleString('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+        return `<option value="${j.job_id}">${date} - ${j.job_id}</option>`;
+      }).join('');
+  } catch (e) {
+    toast(`加载任务失败: ${e.message}`, 'error');
+  }
+}
+
+// 选中任务后加载视频和字幕
+async function onTimelineJobSelected() {
+  const jobId = document.getElementById('tl-job-select').value;
+  if (!jobId) {
+    document.getElementById('tl-editor-empty').style.display = '';
+    document.getElementById('tl-editor').style.display = 'none';
+    return;
+  }
+  const job = tlState.jobs.find(j => j.job_id === jobId);
+  if (!job) return;
+  tlState.currentJob = job;
+
+  // 获取视频路径
+  let videoPath = job.video_path;
+  if (!videoPath) {
+    toast('该任务无视频产物', 'error');
+    return;
+  }
+  tlState.videoPath = videoPath;
+
+  // 显示编辑器
+  document.getElementById('tl-editor-empty').style.display = 'none';
+  document.getElementById('tl-editor').style.display = '';
+
+  // 加载视频预览
+  const videoEl = document.getElementById('tl-video-preview');
+  videoEl.src = `/api/files?path=${encodeURIComponent(videoPath)}`;
+  videoEl.onloadedmetadata = () => {
+    tlState.videoDuration = videoEl.duration;
+    renderTimeline();
+  };
+
+  // 获取字幕片段（从任务详情的 metadata）
+  try {
+    const detail = await api(`/api/jobs/${jobId}`);
+    // 字幕片段可能在 output.metadata.subtitle_segments 或 steps 中
+    let segments = [];
+    const output = detail.output || {};
+    if (output.subtitle_segments) {
+      segments = output.subtitle_segments;
+    }
+    // 尝试从 context.json 读取
+    if (!segments.length) {
+      try {
+        const ctxResp = await fetch(`/api/files?path=${encodeURIComponent(`workspace_data/jobs/${jobId}/context.json`)}`);
+        if (ctxResp.ok) {
+          const ctx = await ctxResp.json();
+          if (ctx.metadata?.subtitle_segments) {
+            segments = ctx.metadata.subtitle_segments;
+          }
+        }
+      } catch (e) {}
+    }
+    tlState.subtitleSegments = segments;
+    document.getElementById('tl-job-info').innerHTML =
+      `视频: ${videoPath.split('/').pop()}<br>字幕: ${segments.length} 段`;
+    renderTimeline();
+  } catch (e) {
+    document.getElementById('tl-job-info').textContent = `加载失败: ${e.message}`;
+  }
+
+  // 重置已添加片段
+  tlState.clips = [];
+  renderClipList();
+}
+
+// 渲染时间轴
+function renderTimeline() {
+  const duration = tlState.videoDuration || (tlState.subtitleSegments.length ?
+    tlState.subtitleSegments[tlState.subtitleSegments.length - 1].end : 30);
+  const container = document.getElementById('tl-timeline');
+  const trackWidth = container.offsetWidth - 100 || 800;
+  tlState.timelineWidth = trackWidth;
+  const pxPerSec = trackWidth / duration;
+  tlState.pxPerSec = pxPerSec;
+
+  // 渲染标尺
+  const ruler = document.getElementById('tl-ruler');
+  ruler.innerHTML = '';
+  ruler.style.width = trackWidth + 'px';
+  const tickInterval = duration > 60 ? 10 : duration > 20 ? 5 : 2;
+  for (let t = 0; t <= duration; t += tickInterval) {
+    const x = t * pxPerSec;
+    const tick = document.createElement('div');
+    tick.className = 'timeline-ruler-tick';
+    tick.style.left = x + 'px';
+    ruler.appendChild(tick);
+    const label = document.createElement('div');
+    label.className = 'timeline-ruler-label';
+    label.style.left = x + 'px';
+    label.textContent = t + 's';
+    ruler.appendChild(label);
+  }
+
+  // 主视频轨道
+  const mainTrack = document.getElementById('tl-main-track');
+  mainTrack.style.width = trackWidth + 'px';
+  mainTrack.innerHTML = `<div class="tl-main-segment" style="left:0;width:100%">数字人口播 ${duration.toFixed(1)}s</div>`;
+
+  // B-roll 轨道
+  const brollTrack = document.getElementById('tl-broll-track');
+  brollTrack.style.width = trackWidth + 'px';
+  brollTrack.innerHTML = '';
+  brollTrack.onclick = (e) => {
+    // 点击 B-roll 轨道空白处添加片段
+    if (e.target !== brollTrack) return;
+    if (!tlState.selectedAsset) {
+      toast('请先在左侧选择一个 B-roll 素材', 'error');
+      return;
+    }
+    const rect = brollTrack.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const clickTime = x / pxPerSec;
+    openClipModal(clickTime, duration);
+  };
+  // 渲染已添加的 B-roll 片段（可点击编辑）
+  tlState.clips.forEach((clip, idx) => {
+    const seg = document.createElement('div');
+    seg.className = `tl-broll-segment ${clip.mode}`;
+    seg.style.left = (clip.start * pxPerSec) + 'px';
+    seg.style.width = ((clip.end - clip.start) * pxPerSec) + 'px';
+    const modeIcon = clip.mode === 'pip' ? '<i data-lucide="image"></i>' : '<i data-lucide="scissors"></i>';
+    const transIcon = clip.transition === 'fade' ? ' <i data-lucide="contrast"></i>' : '';
+    seg.innerHTML = `${modeIcon}${transIcon} ${clip.filename || 'B-roll'}<span class="tl-segment-delete" onclick="event.stopPropagation();deleteClip(${idx})">×</span>`;
+    seg.title = `${clip.mode === 'pip' ? '画中画' : '整段切换'} · ${clip.start}s-${clip.end}s · 点击编辑`;
+    seg.onclick = (e) => {
+      e.stopPropagation();
+      openClipModalForEdit(idx);
+    };
+    brollTrack.appendChild(seg);
+  });
+  if (window.lucide) lucide.createIcons();
+
+  // 字幕轨道 + 字幕间插入点
+  const subTrack = document.getElementById('tl-subtitle-track');
+  subTrack.style.width = trackWidth + 'px';
+  subTrack.innerHTML = '';
+  if (tlState.subtitleSegments.length === 0) {
+    subTrack.innerHTML = '<div style="color:#666;font-size:11px;padding:0 8px;line-height:32px">无字幕数据（仍可点击 B-roll 轨道插入）</div>';
+  } else {
+    tlState.subtitleSegments.forEach((seg, i) => {
+      const el = document.createElement('div');
+      el.className = 'tl-subtitle-segment';
+      el.style.left = (seg.start * pxPerSec) + 'px';
+      el.style.width = ((seg.end - seg.start) * pxPerSec) + 'px';
+      el.textContent = seg.text || '';
+      el.title = `${seg.start.toFixed(1)}s - ${seg.end.toFixed(1)}s: ${seg.text || ''}`;
+      subTrack.appendChild(el);
+
+      // 在当前字幕结束后、下一段字幕开始前插入 "+" 按钮（字幕间隙）
+      if (i < tlState.subtitleSegments.length - 1) {
+        const nextSeg = tlState.subtitleSegments[i + 1];
+        const gapStart = seg.end;
+        const gapEnd = nextSeg.start;
+        if (gapEnd > gapStart + 0.1) {
+          const gapMid = (gapStart + gapEnd) / 2;
+          const insertBtn = document.createElement('div');
+          insertBtn.className = 'tl-insert-point';
+          insertBtn.style.left = (gapMid * pxPerSec) + 'px';
+          insertBtn.textContent = '+';
+          insertBtn.title = `在字幕间插入 B-roll（${gapStart.toFixed(1)}s - ${gapEnd.toFixed(1)}s 间隙）`;
+          insertBtn.onclick = (e) => {
+            e.stopPropagation();
+            if (!tlState.selectedAsset) {
+              toast('请先在左侧选择一个 B-roll 素材', 'error');
+              return;
+            }
+            // 默认填充整个间隙
+            openClipModal(gapStart, gapEnd, true);
+          };
+          subTrack.appendChild(insertBtn);
+        }
+      }
+    });
+  }
+}
+
+// 加载 B-roll 素材库
+async function loadBrollAssets() {
+  try {
+    const assets = await api('/api/broll/assets');
+    tlState.brollAssets = assets;
+    renderBrollAssets();
+  } catch (e) {
+    // 素材库可能为空
+    tlState.brollAssets = [];
+    renderBrollAssets();
+  }
+}
+
+// 渲染素材库
+function renderBrollAssets() {
+  const list = document.getElementById('tl-broll-list');
+  if (!tlState.brollAssets.length) {
+    list.innerHTML = '<div style="text-align:center;color:#666;font-size:12px;padding:16px">暂无素材，请上传</div>';
+    return;
+  }
+  list.innerHTML = tlState.brollAssets.map(a => {
+    const sizeStr = a.size > 1024*1024 ? (a.size/1024/1024).toFixed(1)+'MB' : Math.round(a.size/1024)+'KB';
+    const iconName = a.kind === 'video' ? 'film' : 'image';
+    const thumb = a.kind === 'image'
+      ? `<img src="/api/broll/assets/${encodeURIComponent(a.filename)}" onerror="setFallbackIcon(this.parentElement,'${iconName}')">`
+      : `<i data-lucide="${iconName}"></i>`;
+    return `
+      <div class="broll-asset-card ${tlState.selectedAsset?.path === a.path ? 'selected' : ''}"
+           onclick="selectBrollAsset('${a.path}','${a.filename}','${a.kind}')">
+        <div class="broll-asset-thumb">${thumb}</div>
+        <div class="broll-asset-info">
+          <div class="broll-asset-name">${a.filename}</div>
+          <div class="broll-asset-meta">${a.kind === 'video' ? '视频' : '图片'} · ${sizeStr}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+  if (window.lucide) lucide.createIcons();
+}
+
+// 选择素材
+function selectBrollAsset(path, filename, kind) {
+  tlState.selectedAsset = { path, filename, kind };
+  renderBrollAssets();
+  toast(`已选择素材: ${filename}`, 'success');
+}
+
+// 上传 B-roll 素材
+async function onBrollUpload(input) {
+  const file = input.files[0];
+  if (!file) return;
+  document.getElementById('tl-upload-text').textContent = file.name;
+  const formData = new FormData();
+  formData.append('file', file);
+  try {
+    const resp = await fetch('/api/broll/upload', { method: 'POST', body: formData });
+    const result = await resp.json();
+    if (result.success) {
+      toast(`素材上传成功: ${result.filename}`, 'success');
+      await loadBrollAssets();
+      // 自动选中新上传的素材
+      selectBrollAsset(result.path, result.filename, file.type.startsWith('video/') ? 'video' : 'image');
+      document.getElementById('tl-upload-text').textContent = '点击上传视频/图片';
+    } else {
+      toast('上传失败', 'error');
+    }
+  } catch (e) {
+    toast(`上传失败: ${e.message}`, 'error');
+  }
+  input.value = '';
+}
+
+// 打开片段编辑弹窗（新增模式）
+// clickTime: 开始时间；endOrDuration: 若 fillGap=true 则为结束时间，否则为视频总时长
+function openClipModal(clickTime, endOrDuration, fillGap = false) {
+  const asset = tlState.selectedAsset;
+  let startT, endT;
+  if (fillGap) {
+    // 字幕间隙插入：clickTime=间隙开始，endOrDuration=间隙结束
+    startT = clickTime;
+    endT = endOrDuration;
+  } else {
+    // 点击轨道：默认时长 3 秒，不超过视频剩余时长
+    const defaultDur = Math.min(3, endOrDuration - clickTime);
+    startT = clickTime;
+    endT = clickTime + defaultDur;
+  }
+  tlState.editingClipIdx = -1;
+  tlState.pendingClip = {
+    path: asset.path,
+    filename: asset.filename,
+    kind: asset.kind,
+    start: parseFloat(startT.toFixed(1)),
+    end: parseFloat(endT.toFixed(1)),
+    mode: 'pip',
+    position: 'bottom_right',
+    scale: 0.3,
+    volume: 0,
+    transition: 'none',
+  };
+  fillClipModalForm(tlState.pendingClip);
+  document.getElementById('tl-clip-modal').style.display = '';
+  document.querySelector('#tl-clip-modal .modal-title').textContent = '添加 B-roll 片段';
+  document.querySelector('#tl-clip-modal .btn-primary').textContent = '添加片段';
+}
+
+// 打开片段编辑弹窗（编辑已有片段）
+function openClipModalForEdit(idx) {
+  const clip = tlState.clips[idx];
+  if (!clip) return;
+  tlState.editingClipIdx = idx;
+  tlState.pendingClip = { ...clip };
+  fillClipModalForm(clip);
+  document.getElementById('tl-clip-modal').style.display = '';
+  document.querySelector('#tl-clip-modal .modal-title').textContent = '编辑 B-roll 片段';
+  document.querySelector('#tl-clip-modal .btn-primary').textContent = '保存修改';
+}
+
+// 填充弹窗表单
+function fillClipModalForm(clip) {
+  document.getElementById('clip-start').value = clip.start;
+  document.getElementById('clip-end').value = clip.end;
+  document.querySelector(`input[name="clip-mode"][value="${clip.mode || 'pip'}"]`).checked = true;
+  document.getElementById('clip-position').value = clip.position || 'bottom_right';
+  document.getElementById('clip-scale').value = clip.scale || 0.3;
+  document.getElementById('clip-scale-val').textContent = Math.round((clip.scale || 0.3) * 100) + '%';
+  document.getElementById('clip-volume').value = clip.volume || 0;
+  document.getElementById('clip-volume-val').textContent = Math.round((clip.volume || 0) * 100) + '%';
+  document.getElementById('clip-transition').value = clip.transition || 'none';
+  onClipModeChange();
+}
+
+// 模式切换时显示/隐藏画中画设置
+function onClipModeChange() {
+  const mode = document.querySelector('input[name="clip-mode"]:checked').value;
+  const pipSettings = document.getElementById('clip-pip-settings');
+  const scaleGroup = document.getElementById('clip-scale-group');
+  if (mode === 'pip') {
+    pipSettings.style.display = '';
+    scaleGroup.style.display = '';
+  } else {
+    pipSettings.style.display = 'none';
+    scaleGroup.style.display = 'none';
+  }
+}
+
+// 关闭弹窗
+function closeClipModal() {
+  document.getElementById('tl-clip-modal').style.display = 'none';
+  tlState.pendingClip = null;
+  tlState.editingClipIdx = -1;
+}
+
+// 确认添加/保存片段
+function confirmAddClip() {
+  if (!tlState.pendingClip) return;
+  const start = parseFloat(document.getElementById('clip-start').value);
+  const end = parseFloat(document.getElementById('clip-end').value);
+  if (isNaN(start) || isNaN(end) || end <= start) {
+    toast('时间设置无效，结束时间必须大于开始时间', 'error');
+    return;
+  }
+  const mode = document.querySelector('input[name="clip-mode"]:checked').value;
+  const clip = {
+    ...tlState.pendingClip,
+    start,
+    end,
+    mode,
+    position: document.getElementById('clip-position').value,
+    scale: parseFloat(document.getElementById('clip-scale').value),
+    volume: parseFloat(document.getElementById('clip-volume').value),
+    transition: document.getElementById('clip-transition').value,
+  };
+  if (tlState.editingClipIdx >= 0) {
+    // 编辑模式：替换已有片段
+    tlState.clips[tlState.editingClipIdx] = clip;
+    toast(`已更新片段 (${start}s-${end}s)`, 'success');
+  } else {
+    // 新增模式
+    tlState.clips.push(clip);
+    toast(`已添加 ${mode === 'pip' ? '画中画' : '整段切换'} 片段 (${start}s-${end}s)`, 'success');
+  }
+  closeClipModal();
+  renderTimeline();
+  renderClipList();
+}
+
+// 渲染已添加片段列表
+function renderClipList() {
+  const list = document.getElementById('tl-clip-list');
+  if (!tlState.clips.length) {
+    list.innerHTML = '<div style="text-align:center;color:#666;font-size:12px;padding:12px">暂无 B-roll 片段，点击字幕间的 + 或 B-roll 轨道添加</div>';
+    return;
+  }
+  list.innerHTML = tlState.clips.map((clip, idx) => {
+    const modeLabel = clip.mode === 'pip' ? '画中画' : '整段切换';
+    const posLabel = clip.mode === 'pip' ? ` · ${clip.position} · ${Math.round(clip.scale*100)}%` : '';
+    const transLabel = clip.transition === 'fade' ? ' · 淡入淡出' : '';
+    return `
+      <div class="tl-clip-item">
+        <span class="clip-badge ${clip.mode}">${modeLabel}</span>
+        <span>${clip.filename}</span>
+        <span style="color:#666">${clip.start}s - ${clip.end}s${posLabel}${transLabel}</span>
+        <span class="clip-edit" onclick="openClipModalForEdit(${idx})" title="编辑"><i data-lucide="pencil"></i></span>
+        <span class="clip-delete" onclick="deleteClip(${idx})" title="删除"><i data-lucide="trash-2"></i></span>
+      </div>
+    `;
+  }).join('');
+  if (window.lucide) lucide.createIcons();
+}
+
+// 删除片段
+function deleteClip(idx) {
+  tlState.clips.splice(idx, 1);
+  renderTimeline();
+  renderClipList();
+}
+
+// 清空所有片段
+function clearAllBrollClips() {
+  if (!tlState.clips.length) return;
+  if (!confirm('确定清空所有 B-roll 片段？')) return;
+  tlState.clips = [];
+  renderTimeline();
+  renderClipList();
+}
+
+// ============ B-roll 智能插入（对标剪映智能匹配素材） ============
+
+let _brollSuggestions = []; // AI 推荐结果缓存
+
+async function suggestBrollClips() {
+  const jobId = document.getElementById('tl-job-select')?.value;
+  if (!jobId) { toast('请先选择任务', 'error'); return; }
+  const btn = document.getElementById('tl-suggest-btn');
+  const panel = document.getElementById('tl-suggest-panel');
+  const list = document.getElementById('tl-suggest-list');
+  if (!btn || !panel || !list) return;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> AI 分析中...';
+  panel.style.display = 'block';
+  list.innerHTML = '<div style="color:#666;font-size:13px;padding:8px">AI 正在分析文案与字幕，匹配 B-roll 素材...</div>';
+  try {
+    const result = await api('/api/broll/suggest', {
+      method: 'POST',
+      body: { job_id: jobId, max_clips: 5 },
+    });
+    if (!result.success) {
+      list.innerHTML = `<div style="color:#c0392b;font-size:13px;padding:8px">推荐失败：${result.error || '未知错误'}</div>`;
+      return;
+    }
+    _brollSuggestions = result.suggestions || [];
+    renderBrollSuggestions(result.meta);
+  } catch (e) {
+    list.innerHTML = `<div style="color:#c0392b;font-size:13px;padding:8px">请求失败：${e.message}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i data-lucide="sparkles"></i> 智能插入';
+    if (window.lucide) lucide.createIcons();
+  }
+}
+
+function renderBrollSuggestions(meta) {
+  const list = document.getElementById('tl-suggest-list');
+  if (!_brollSuggestions.length) {
+    list.innerHTML = '<div style="color:#666;font-size:13px;padding:8px">AI 未找到合适的 B-roll 插入点，请尝试上传更多相关素材</div>';
+    return;
+  }
+  const metaText = meta ? `（文案 ${meta.script_length} 字 · 字幕 ${meta.subtitle_count} 段 · 素材 ${meta.asset_count} 个 · 时长 ${meta.video_duration.toFixed(1)}s）` : '';
+  list.innerHTML = _brollSuggestions.map((s, i) => {
+    const modeLabel = s.mode === 'cut' ? '整段切换' : '画中画';
+    const modeColor = s.mode === 'cut' ? '#e74c3c' : '#3498db';
+    return `
+      <div class="broll-suggest-card" data-idx="${i}" style="background:#fff;border:1px solid #d0e0f0;border-radius:6px;padding:10px;display:flex;gap:10px;align-items:flex-start">
+        <div style="flex:1">
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:4px;flex-wrap:wrap">
+            <span style="font-weight:600;font-size:13px;color:#1a4d8f">${s.filename}</span>
+            <span style="font-size:11px;padding:1px 6px;border-radius:3px;background:${modeColor};color:#fff">${modeLabel}</span>
+            <span style="font-size:11px;color:#666">${s.start}s - ${s.end}s（${(s.end-s.start).toFixed(1)}s）</span>
+          </div>
+          <div style="font-size:12px;color:#555;line-height:1.5">${s.reason || 'AI 推荐插入点'}</div>
+        </div>
+        <button class="btn btn-sm btn-primary" onclick="acceptBrollSuggestion(${i})">接受</button>
+      </div>
+    `;
+  }).join('') + `<div style="font-size:11px;color:#888;margin-top:4px">${metaText}</div>`;
+}
+
+function acceptBrollSuggestion(idx) {
+  const s = _brollSuggestions[idx];
+  if (!s) return;
+  // 转换为 clips 格式并追加到 tlState.clips
+  const clip = {
+    path: s.path,
+    filename: s.filename,
+    start: s.start,
+    end: s.end,
+    mode: s.mode,
+    position: s.position || 'top_right',
+    scale: s.scale || 0.35,
+    volume: s.volume ?? 0,
+    transition: s.transition || 'fade',
+  };
+  tlState.clips.push(clip);
+  // 从推荐列表移除
+  _brollSuggestions.splice(idx, 1);
+  renderBrollSuggestions();
+  renderTimeline();
+  renderClipList();
+  toast('已接受推荐并添加到片段列表', 'success');
+}
+
+function acceptAllBrollSuggestions() {
+  if (!_brollSuggestions.length) return;
+  let count = 0;
+  _brollSuggestions.forEach(s => {
+    tlState.clips.push({
+      path: s.path,
+      filename: s.filename,
+      start: s.start,
+      end: s.end,
+      mode: s.mode,
+      position: s.position || 'top_right',
+      scale: s.scale || 0.35,
+      volume: s.volume ?? 0,
+      transition: s.transition || 'fade',
+    });
+    count++;
+  });
+  _brollSuggestions = [];
+  renderBrollSuggestions();
+  renderTimeline();
+  renderClipList();
+  toast(`已接受全部 ${count} 个推荐`, 'success');
+}
+
+function clearBrollSuggestions() {
+  _brollSuggestions = [];
+  document.getElementById('tl-suggest-panel').style.display = 'none';
+}
+
+// 应用 B-roll 合成
+async function applyBrollToVideo() {
+  if (!tlState.videoPath) {
+    toast('请先选择任务', 'error');
+    return;
+  }
+  if (!tlState.clips.length) {
+    toast('请先添加 B-roll 片段', 'error');
+    return;
+  }
+  const btn = document.getElementById('tl-apply-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 合成中...';
+
+  try {
+    const formData = new FormData();
+    formData.append('video_path', tlState.videoPath);
+    formData.append('clips_json', JSON.stringify(tlState.clips));
+    const resp = await fetch('/api/broll/apply', { method: 'POST', body: formData });
+    const result = await resp.json();
+    if (result.success) {
+      toast(`B-roll 合成成功！输出: ${result.output_path.split('/').pop()}`, 'success');
+      // 更新预览为合成后的视频
+      document.getElementById('tl-video-preview').src = `/api/files?path=${encodeURIComponent(result.output_path)}`;
+    } else {
+      toast(`合成失败: ${result.error}`, 'error');
+    }
+  } catch (e) {
+    toast(`合成失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '应用 B-roll 合成';
+  }
+}
+
+// 在播放头位置插入 B-roll
+function insertBrollAtPlayhead() {
+  if (!tlState.videoPath) {
+    toast('请先选择任务', 'error');
+    return;
+  }
+  if (!tlState.selectedAsset) {
+    toast('请先在左侧选择一个 B-roll 素材', 'error');
+    return;
+  }
+  const videoEl = document.getElementById('tl-video-preview');
+  const clickTime = videoEl.currentTime || 0;
+  const duration = tlState.videoDuration || (tlState.subtitleSegments.length ?
+    tlState.subtitleSegments[tlState.subtitleSegments.length - 1].end : 30);
+  openClipModal(clickTime, duration);
+}
+
+// ===== 快捷剪辑（裁剪/音量/淡入淡出） =====
+
+// 打开快捷剪辑弹窗
+function openQuickEditModal(action) {
+  if (!tlState.videoPath) {
+    toast('请先选择任务', 'error');
+    return;
+  }
+  tlState.quickEditAction = action;
+  const titles = { trim: '<i data-lucide="scissors"></i> 裁剪视频', volume: '<i data-lucide="volume-2"></i> 调整音量', fade: '<i data-lucide="contrast"></i> 淡入淡出' };
+  document.getElementById('qe-title').innerHTML = titles[action] || '快捷剪辑';
+  if (window.lucide) lucide.createIcons();
+  const duration = tlState.videoDuration || 0;
+  const body = document.getElementById('qe-body');
+
+  if (action === 'trim') {
+    body.innerHTML = `
+      <div class="form-group">
+        <label class="form-label">开始时间（秒）<span style="color:#999"> · 视频总长 ${duration.toFixed(1)}s</span></label>
+        <input type="number" class="form-input" id="qe-trim-start" min="0" max="${duration.toFixed(1)}" step="0.1" value="0">
+      </div>
+      <div class="form-group">
+        <label class="form-label">结束时间（秒）</label>
+        <input type="number" class="form-input" id="qe-trim-end" min="0" max="${duration.toFixed(1)}" step="0.1" value="${duration.toFixed(1)}">
+      </div>
+      <div style="font-size:12px;color:#999">保留 [开始, 结束] 区间，裁掉头尾</div>
+    `;
+  } else if (action === 'volume') {
+    body.innerHTML = `
+      <div class="form-group">
+        <label class="form-label">音量倍数 <span id="qe-vol-val" style="color:#666">1.0x（原音量）</span></label>
+        <input type="range" id="qe-vol" min="0" max="2" step="0.1" value="1.0" oninput="document.getElementById('qe-vol-val').textContent=this.value+'x'">
+      </div>
+      <div style="font-size:12px;color:#999">0=静音，1.0=原音量，2.0=两倍音量</div>
+    `;
+  } else if (action === 'fade') {
+    body.innerHTML = `
+      <div class="form-group">
+        <label class="form-label">片头淡入时长（秒） <span id="qe-fi-val" style="color:#666">0.5s</span></label>
+        <input type="range" id="qe-fi" min="0" max="3" step="0.1" value="0.5" oninput="document.getElementById('qe-fi-val').textContent=this.value+'s'">
+      </div>
+      <div class="form-group">
+        <label class="form-label">片尾淡出时长（秒） <span id="qe-fo-val" style="color:#666">0.5s</span></label>
+        <input type="range" id="qe-fo" min="0" max="3" step="0.1" value="0.5" oninput="document.getElementById('qe-fo-val').textContent=this.value+'s'">
+      </div>
+      <div style="font-size:12px;color:#999">画面与声音同步淡入淡出</div>
+    `;
+  }
+  document.getElementById('tl-quickedit-modal').style.display = '';
+}
+
+// 关闭快捷剪辑弹窗
+function closeQuickEditModal() {
+  document.getElementById('tl-quickedit-modal').style.display = 'none';
+  tlState.quickEditAction = '';
+}
+
+// 确认快捷剪辑
+async function confirmQuickEdit() {
+  const action = tlState.quickEditAction;
+  if (!action || !tlState.videoPath) return;
+  let params = {};
+  if (action === 'trim') {
+    params.start = parseFloat(document.getElementById('qe-trim-start').value) || 0;
+    params.end = parseFloat(document.getElementById('qe-trim-end').value) || 0;
+    if (params.end <= params.start) {
+      toast('结束时间必须大于开始时间', 'error');
+      return;
+    }
+  } else if (action === 'volume') {
+    params.volume = parseFloat(document.getElementById('qe-vol').value);
+  } else if (action === 'fade') {
+    params.fade_in = parseFloat(document.getElementById('qe-fi').value);
+    params.fade_out = parseFloat(document.getElementById('qe-fo').value);
+  }
+
+  const btn = document.getElementById('qe-confirm-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 处理中...';
+  try {
+    const formData = new FormData();
+    formData.append('video_path', tlState.videoPath);
+    formData.append('action', action);
+    formData.append('params_json', JSON.stringify(params));
+    const resp = await fetch('/api/video/quick-edit', { method: 'POST', body: formData });
+    const result = await resp.json();
+    if (result.success) {
+      toast(`剪辑成功: ${result.output_path.split('/').pop()}`, 'success');
+      // 更新预览为处理后的视频
+      tlState.videoPath = result.output_path;
+      document.getElementById('tl-video-preview').src = `/api/files?path=${encodeURIComponent(result.output_path)}`;
+      closeQuickEditModal();
+    } else {
+      toast(`剪辑失败: ${result.error}`, 'error');
+    }
+  } catch (e) {
+    toast(`剪辑失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '应用';
+  }
+}
